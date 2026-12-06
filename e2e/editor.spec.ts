@@ -1,0 +1,202 @@
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+
+const SHOTS = "screenshots";
+mkdirSync(SHOTS, { recursive: true });
+
+async function loginAs(browser: Browser, email: string): Promise<Page> {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto("/");
+  await page.getByRole("link", { name: "Log in" }).click();
+  await page.locator('input[name="login"]').fill(email);
+  await page.locator('input[name="password"]').fill("password");
+  await page.locator('button[type="submit"]').click();
+  await expect(page.getByRole("heading", { name: "Documents" })).toBeVisible();
+  return page;
+}
+
+async function newDocument(page: Page): Promise<string> {
+  await page.getByRole("button", { name: "New document" }).click();
+  await expect(page.locator(".editor")).toBeVisible();
+  await expect(page.locator(".status")).toHaveText("Saved");
+  return page.url().split("/d/")[1]!;
+}
+
+/** A 2×2 red PNG. */
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mP8z8DwnwEJMDGgAQYGBgB9mQH/2kOmGQAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+test("writes a document with every block, and it comes back the same after reload", async ({ browser }) => {
+  const page = await loginAs(browser, "alice@example.com");
+  const id = await newDocument(page);
+  const editor = page.locator(".editor");
+
+  await page.locator(".doc-title").click();
+  await page.keyboard.type("Every block");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Plain text and ");
+  await page.keyboard.press("Control+b");
+  await page.keyboard.type("bold");
+  await page.keyboard.press("Control+b");
+  await page.keyboard.type(" and ");
+  await page.keyboard.press("Control+e");
+  await page.keyboard.type("code");
+  await page.keyboard.press("Control+e");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("## Section");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("- first");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("second");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("1. one");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("> quoted");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type(":::warning careful");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("```ts const x = 1;");
+  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.type("after code");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("---");
+  await page.keyboard.type("end");
+  await page.locator('input[type="file"]').setInputFiles({ name: "red.png", mimeType: "image/png", buffer: PNG });
+
+  await expect(editor.locator("h1.doc-title")).toHaveText("Every block");
+  await expect(editor.locator("strong")).toHaveText("bold");
+  await expect(editor.locator("h2")).toHaveText("Section");
+  await expect(editor.locator("ul li")).toHaveCount(2);
+  await expect(editor.locator("ol li")).toHaveText(["one"]);
+  await expect(editor.locator("blockquote")).toHaveText("quoted");
+  await expect(editor.locator(".callout-warning .callout-body")).toHaveText("careful");
+  await expect(editor.locator("pre code")).toHaveText("const x = 1;");
+  await expect(editor.locator("hr")).toHaveCount(1);
+  await expect(editor.locator("figure img")).toBeVisible();
+  await expect(page.locator(".status")).toHaveText("Saved");
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${SHOTS}/1-every-block.png`, fullPage: true });
+
+  // Inline style="" left behind by layout code is not content.
+  const html = async () => (await editor.innerHTML()).replace(/ style=""/g, "");
+  const before = await html();
+  const markdown = await (await page.request.get(`/api/documents/${id}/export.md`)).text();
+  await page.reload();
+  await expect(page.locator(".status")).toHaveText("Saved");
+  await expect(editor.locator("figure img")).toBeVisible();
+  expect(await html()).toBe(before);
+  expect(markdown).toContain("# Every block");
+  expect(markdown).toContain("**bold**");
+  expect(markdown).toContain("> [!WARNING]");
+  expect(markdown).toContain("```ts\nconst x = 1;\n```");
+});
+
+test("two people edit, suggest, comment and see each other", async ({ browser }) => {
+  const alice = await loginAs(browser, "alice@example.com");
+  const bob = await loginAs(browser, "bob@example.com");
+  const id = await newDocument(alice);
+
+  await alice.locator(".doc-title").click();
+  await alice.keyboard.type("Shared plan");
+  await alice.keyboard.press("Enter");
+  await alice.keyboard.type("We ship in March.");
+
+  // Share with Bob through the dialog.
+  await alice.getByRole("button", { name: "Share" }).click();
+  await alice.getByPlaceholder("Email of someone who has logged in").fill("bob@example.com");
+  await alice.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(alice.locator(".members li", { hasText: "Bob" })).toBeVisible();
+  await alice.getByRole("button", { name: "Close" }).click();
+
+  await bob.goto(`/d/${id}`);
+  await expect(bob.locator(".editor p")).toHaveText("We ship in March.");
+  await expect(bob.locator(".avatar")).toHaveCount(1);
+
+  // Both type at once, each at the end of the paragraph.
+  for (const page of [alice, bob]) {
+    await page.locator(".editor p").click();
+    await page.keyboard.press("End");
+  }
+  await Promise.all([alice.keyboard.type(" Alice here."), bob.keyboard.type(" Bob here.")]);
+  for (const page of [alice, bob]) {
+    await expect(page.locator(".editor p")).toContainText("Alice here.");
+    await expect(page.locator(".editor p")).toContainText("Bob here.");
+  }
+  await expect.poll(async () => (await alice.locator(".editor p").textContent()) === (await bob.locator(".editor p").textContent())).toBe(true);
+
+  // Bob suggests replacing "March" with "April".
+  await bob.getByRole("button", { name: "Suggesting" }).click();
+  await bob.locator(".editor p").click();
+  await bob.keyboard.press("Home");
+  for (let i = 0; i < "We ship in ".length; i++) await bob.keyboard.press("ArrowRight");
+  for (let i = 0; i < "March".length; i++) await bob.keyboard.press("Shift+ArrowRight");
+  await bob.keyboard.type("April");
+  await expect(bob.locator(".editor del")).toHaveText("March");
+  await expect(bob.locator(".editor ins")).toHaveText("April");
+  await expect(alice.locator(".card.suggestion")).toContainText("Bob");
+  await alice.screenshot({ path: `${SHOTS}/2-suggestion.png` });
+
+  // Alice comments on "ship".
+  await alice.locator(".editor p").click();
+  await alice.keyboard.press("Home");
+  for (let i = 0; i < 3; i++) await alice.keyboard.press("ArrowRight");
+  for (let i = 0; i < 4; i++) await alice.keyboard.press("Shift+ArrowRight");
+  await alice.getByRole("button", { name: /Comment/ }).click();
+  await alice.getByPlaceholder("Add a comment…").fill("Is the date firm?");
+  await alice.locator(".card.new").getByRole("button", { name: "Comment" }).click();
+  await expect(bob.locator(".editor .comment")).toHaveText("ship");
+  await expect(bob.locator(".card.thread")).toContainText("Is the date firm?");
+
+  // Bob replies; Alice accepts the suggestion.
+  await bob.locator(".card.thread").getByPlaceholder("Reply…").fill("Yes, April.");
+  await bob.locator(".card.thread").getByRole("button", { name: "Reply" }).click();
+  await expect(alice.locator(".card.thread")).toContainText("Yes, April.");
+  await alice.waitForTimeout(400);
+  await alice.screenshot({ path: `${SHOTS}/3-comment-and-suggestion.png` });
+  await alice.locator(".card.suggestion").getByRole("button", { name: "Accept" }).click();
+  await expect(bob.locator(".editor p")).toContainText("We ship in April.");
+  await expect(bob.locator(".card.suggestion")).toHaveCount(0);
+
+  // Resolve the thread; the highlight goes away for both.
+  await alice.locator(".card.thread").getByRole("button", { name: "Resolve" }).click();
+  await expect(bob.locator(".editor .comment")).toHaveCount(0);
+
+  // History shows who changed what, and the first version can be compared.
+  await alice.getByRole("button", { name: "History" }).click();
+  await alice.getByPlaceholder("Name this version").fill("Agreed date");
+  await alice.getByRole("button", { name: "Save" }).click();
+  await alice.getByRole("button", { name: /Created/ }).click();
+  await expect(alice.locator(".legend")).toContainText("Bob");
+  await expect(alice.locator(".diff .diff-ins").first()).toBeVisible();
+  await alice.screenshot({ path: `${SHOTS}/4-history.png` });
+});
+
+test("a viewer cannot type and a commenter can only comment", async ({ browser }) => {
+  const alice = await loginAs(browser, "alice@example.com");
+  const bob = await loginAs(browser, "bob@example.com");
+  const id = await newDocument(alice);
+  await alice.locator(".doc-title").click();
+  await alice.keyboard.type("Read only");
+  await alice.keyboard.press("Enter");
+  await alice.keyboard.type("Body text.");
+  await alice.request.put(`/api/documents/${id}/members`, { data: { email: "bob@example.com", role: "viewer" } });
+
+  await bob.goto(`/d/${id}`);
+  await expect(bob.locator(".badge", { hasText: "View only" })).toBeVisible();
+  await expect(bob.locator(".editor")).toHaveAttribute("contenteditable", "false");
+  await expect(bob.locator(".toolbar")).toHaveCount(0);
+
+  await alice.request.put(`/api/documents/${id}/members`, { data: { email: "bob@example.com", role: "commenter" } });
+  await bob.reload();
+  await expect(bob.locator(".badge", { hasText: "Can comment" })).toBeVisible();
+  await expect(bob.getByRole("button", { name: /Comment/ })).toBeVisible();
+  await expect(bob.getByRole("button", { name: "Bold (Ctrl+B)" })).toHaveCount(0);
+});

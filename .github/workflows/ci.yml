@@ -6,6 +6,7 @@ on:
 
 jobs:
   check:
+    name: Build, typecheck, unit and integration tests
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -19,6 +20,7 @@ jobs:
           --health-cmd "pg_isready -U margin -d margin"
           --health-interval 5s --health-timeout 3s --health-retries 10
     env:
+      # Integration tests create and drop their own databases on this server.
       DATABASE_URL: postgres://margin:margin@localhost:5432/margin
     steps:
       - uses: actions/checkout@v5
@@ -32,13 +34,30 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
-  docker:
+  end-to-end:
+    name: Whole stack, API and browser tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: docker compose build
-      - run: docker compose up -d --wait
-      - run: curl --fail --silent http://localhost:8080/api/health
-      - run: curl --fail --silent http://localhost:8080/ | grep -q '<div id="root">'
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @margin/schema build
+      - run: docker compose up -d --build --wait
+      - run: pnpm --filter @margin/server exec vitest run src/e2e.test.ts
+        env:
+          E2E_URL: http://localhost:8080
+      - run: pnpm --filter @margin/e2e exec playwright install --with-deps chromium
+      - run: pnpm --filter @margin/e2e browser
+        env:
+          E2E_URL: http://localhost:8080
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-output
+          path: .cache/playwright
       - if: always()
         run: docker compose logs && docker compose down -v

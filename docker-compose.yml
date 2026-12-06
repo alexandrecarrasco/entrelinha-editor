@@ -1,5 +1,5 @@
 # Starts the whole platform on one machine:  docker compose up
-# Open http://localhost:8080
+# Open http://localhost:8080 and log in as alice@example.com or bob@example.com (password: password).
 
 services:
   db:
@@ -17,10 +17,29 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # Local OpenID Connect provider with test accounts. Replace with your own in production.
+  dex:
+    image: ghcr.io/dexidp/dex:v2.46.1
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    volumes:
+      - ./deploy/dex.yaml:/etc/dex/config.yaml:ro
+    ports:
+      - "127.0.0.1:5556:5556"
+    restart: unless-stopped
+
   app:
     build: .
     environment:
       DATABASE_URL: postgres://margin:${POSTGRES_PASSWORD:-margin}@db:5432/margin
+      PUBLIC_URL: http://localhost:${MARGIN_PORT:-8080}
+      ASSETS_DIR: /data/assets
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:5556/dex}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-margin}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-margin-local-secret}
+      # Browsers reach Dex on localhost:5556; inside the compose network it is dex:5556.
+      OIDC_INTERNAL_URL: ${OIDC_INTERNAL_URL:-http://dex:5556/dex}
+    volumes:
+      - assets:/data/assets
     ports:
       # Only reachable from this machine; change to "8080:3000" to open it to the network.
       - "127.0.0.1:${MARGIN_PORT:-8080}:3000"
@@ -31,3 +50,4 @@ services:
 
 volumes:
   pgdata:
+  assets:

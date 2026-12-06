@@ -1,0 +1,276 @@
+import { checkDocument, checkStepsAllowed, docFromJSON, schema, type Role } from "@margin/schema";
+import type { Node as PMNode } from "prosemirror-model";
+import { Step } from "prosemirror-transform";
+import { isUniqueViolation, transaction, type Pool } from "./db.js";
+
+/** One committed step, as stored and as broadcast. */
+export interface StepRecord {
+  version: number;
+  step: unknown;
+  clientId: string;
+  userId: string;
+}
+
+export interface Actor {
+  id: string;
+  role: Role;
+}
+
+export type SubmitResult =
+  | { ok: true; version: number }
+  | { ok: false; reason: "version"; version: number }
+  | { ok: false; reason: "invalid" | "forbidden"; message: string };
+
+export class NotFoundError extends Error {}
+
+interface LoadedDocument {
+  id: string;
+  doc: PMNode;
+  version: number;
+  snapshotVersion: number;
+}
+
+export interface AuthorityOptions {
+  /** Write a snapshot after this many steps since the last one. */
+  snapshotEvery?: number;
+  /** Called after steps are committed (here or, via catchUp, by another instance). */
+  onCommitted?: (documentId: string, records: StepRecord[]) => void;
+  /** Called after steps are committed here, inside the transaction, to tell other instances. */
+  notify?: boolean;
+}
+
+/**
+ * The authority decides the order of every document's steps.
+ *
+ * Steps for one document are handled one batch at a time (a per-document queue). A batch is
+ * accepted only if it was made against the current version, every step applies under the
+ * shared schema, and the user's role allows it. Accepted steps are written to the database
+ * before anyone is told; the (document_id, version) primary key is the last line of defence
+ * if another server instance got there first.
+ */
+export class Authority {
+  private readonly docs = new Map<string, Promise<LoadedDocument>>();
+  private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly snapshotEvery: number;
+
+  constructor(
+    private readonly pool: Pool,
+    private readonly options: AuthorityOptions = {},
+  ) {
+    this.snapshotEvery = options.snapshotEvery ?? 50;
+  }
+
+  /** The current document and version. */
+  async current(documentId: string): Promise<{ doc: PMNode; version: number }> {
+    const loaded = await this.load(documentId);
+    return { doc: loaded.doc, version: loaded.version };
+  }
+
+  /** Steps committed after `version`, from the database. */
+  async stepsSince(documentId: string, version: number): Promise<StepRecord[]> {
+    const { rows } = await this.pool.query<{ version: number; step: unknown; client_id: string; user_id: string }>(
+      "SELECT version, step, client_id, user_id FROM steps WHERE document_id = $1 AND version > $2 ORDER BY version",
+      [documentId, version],
+    );
+    return rows.map((r) => ({ version: r.version, step: r.step, clientId: r.client_id, userId: r.user_id }));
+  }
+
+  /** Steps sent by a client, made against `baseVersion`. */
+  submit(documentId: string, actor: Actor, baseVersion: number, stepsJSON: unknown[], clientId: string): Promise<SubmitResult> {
+    return this.exclusive(documentId, async () => {
+      const loaded = await this.load(documentId);
+      if (baseVersion !== loaded.version) {
+        return { ok: false, reason: "version", version: loaded.version };
+      }
+      let steps: Step[];
+      try {
+        steps = stepsJSON.map((json) => Step.fromJSON(schema, json));
+      } catch (error) {
+        return { ok: false, reason: "invalid", message: `unreadable step: ${(error as Error).message}` };
+      }
+      return this.commit(loaded, actor, steps, clientId);
+    });
+  }
+
+  /**
+   * Steps made by the server on someone's behalf (restoring a version, an AI agent's
+   * suggestion). `build` runs against the current document, inside the queue, so its steps
+   * always apply. Returning null means there is nothing to do.
+   */
+  submitServer(
+    documentId: string,
+    actor: Actor,
+    build: (doc: PMNode) => Step[] | null,
+  ): Promise<SubmitResult> {
+    return this.exclusive(documentId, async () => {
+      const loaded = await this.load(documentId);
+      const steps = build(loaded.doc);
+      if (!steps || steps.length === 0) return { ok: true, version: loaded.version };
+      return this.commit(loaded, actor, steps, "server");
+    });
+  }
+
+  /** Rebuilds the document as it was at `version`: nearest snapshot, then the steps after it. */
+  async docAt(documentId: string, version: number): Promise<PMNode> {
+    const { rows: snaps } = await this.pool.query<{ version: number; doc: unknown }>(
+      "SELECT version, doc FROM snapshots WHERE document_id = $1 AND version <= $2 ORDER BY version DESC LIMIT 1",
+      [documentId, version],
+    );
+    const snap = snaps[0];
+    if (!snap) throw new NotFoundError(`no snapshot for document ${documentId} at or before ${version}`);
+    const { rows } = await this.pool.query<{ version: number; step: unknown }>(
+      "SELECT version, step FROM steps WHERE document_id = $1 AND version > $2 AND version <= $3 ORDER BY version",
+      [documentId, snap.version, version],
+    );
+    if (snap.version + rows.length !== version) throw new NotFoundError(`document ${documentId} has no version ${version}`);
+    return applyStored(docFromJSON(snap.doc), rows);
+  }
+
+  /** Picks up steps another instance committed (called on a database notification). */
+  catchUp(documentId: string): Promise<void> {
+    if (!this.docs.has(documentId)) return Promise.resolve();
+    return this.exclusive(documentId, async () => {
+      const loaded = await this.load(documentId);
+      const records = await this.stepsSince(documentId, loaded.version);
+      if (records.length === 0) return;
+      loaded.doc = applyStored(loaded.doc, records);
+      loaded.version += records.length;
+      this.options.onCommitted?.(documentId, records);
+    });
+  }
+
+  /** Forgets a document held in memory (no one has it open). */
+  evict(documentId: string): void {
+    this.docs.delete(documentId);
+  }
+
+  private async commit(loaded: LoadedDocument, actor: Actor, steps: Step[], clientId: string): Promise<SubmitResult> {
+    const forbidden = checkStepsAllowed(loaded.doc, steps, actor);
+    if (forbidden) return { ok: false, reason: "forbidden", message: forbidden };
+
+    let doc = loaded.doc;
+    for (const step of steps) {
+      const result = step.apply(doc);
+      if (result.failed || !result.doc) {
+        return { ok: false, reason: "invalid", message: `step does not apply: ${result.failed}` };
+      }
+      doc = result.doc;
+    }
+    try {
+      checkDocument(doc);
+    } catch (error) {
+      return { ok: false, reason: "invalid", message: (error as Error).message };
+    }
+
+    const records: StepRecord[] = steps.map((step, i) => ({
+      version: loaded.version + i + 1,
+      step: step.toJSON(),
+      clientId,
+      userId: actor.id,
+    }));
+    const newVersion = loaded.version + steps.length;
+
+    try {
+      await transaction(this.pool, async (client) => {
+        await client.query(
+          `INSERT INTO steps (document_id, version, step, user_id, client_id)
+           SELECT $1, v, s, $4, $5 FROM unnest($2::int[], $3::jsonb[]) AS t(v, s)`,
+          [loaded.id, records.map((r) => r.version), records.map((r) => JSON.stringify(r.step)), actor.id, clientId],
+        );
+        await client.query("UPDATE documents SET title = $2, updated_at = now() WHERE id = $1", [
+          loaded.id,
+          doc.firstChild?.textContent ?? "",
+        ]);
+        if (this.options.notify) {
+          await client.query("SELECT pg_notify('margin_events', $1)", [
+            JSON.stringify({ kind: "steps", documentId: loaded.id, version: newVersion }),
+          ]);
+        }
+      });
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      // Another instance wrote this version first. Take its steps; the client will rebase.
+      const missed = await this.stepsSince(loaded.id, loaded.version);
+      loaded.doc = applyStored(loaded.doc, missed);
+      loaded.version += missed.length;
+      this.options.onCommitted?.(loaded.id, missed);
+      return { ok: false, reason: "version", version: loaded.version };
+    }
+
+    loaded.doc = doc;
+    loaded.version = newVersion;
+    this.options.onCommitted?.(loaded.id, records);
+    if (newVersion - loaded.snapshotVersion >= this.snapshotEvery) {
+      void this.snapshot(loaded);
+    }
+    return { ok: true, version: newVersion };
+  }
+
+  /** Writes the in-memory document as a snapshot. Failures only cost load time later. */
+  async snapshot(loaded: LoadedDocument): Promise<void> {
+    const { version, doc } = loaded;
+    loaded.snapshotVersion = version;
+    await this.pool
+      .query("INSERT INTO snapshots (document_id, version, doc) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [
+        loaded.id,
+        version,
+        JSON.stringify(doc.toJSON()),
+      ])
+      .catch((error: unknown) => console.error("snapshot failed:", error));
+  }
+
+  /** Snapshots a document now if it has unsnapshotted steps (used when its last client leaves). */
+  async flush(documentId: string): Promise<void> {
+    const entry = this.docs.get(documentId);
+    if (!entry) return;
+    const loaded = await entry;
+    if (loaded.version > loaded.snapshotVersion) await this.snapshot(loaded);
+  }
+
+  private load(documentId: string): Promise<LoadedDocument> {
+    let entry = this.docs.get(documentId);
+    if (!entry) {
+      entry = this.loadFromDatabase(documentId);
+      this.docs.set(documentId, entry);
+      entry.catch(() => this.docs.delete(documentId));
+    }
+    return entry;
+  }
+
+  private async loadFromDatabase(documentId: string): Promise<LoadedDocument> {
+    const { rows: snaps } = await this.pool.query<{ version: number; doc: unknown }>(
+      "SELECT version, doc FROM snapshots WHERE document_id = $1 ORDER BY version DESC LIMIT 1",
+      [documentId],
+    );
+    const snap = snaps[0];
+    if (!snap) throw new NotFoundError(`document ${documentId} not found`);
+    const records = await this.stepsSince(documentId, snap.version);
+    return {
+      id: documentId,
+      doc: applyStored(docFromJSON(snap.doc), records),
+      version: snap.version + records.length,
+      snapshotVersion: snap.version,
+    };
+  }
+
+  /** Runs `fn` after every earlier task for the same document has finished. */
+  private exclusive<T>(documentId: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.queues.get(documentId) ?? Promise.resolve();
+    const run = previous.then(fn, fn);
+    const tail = run.catch(() => {});
+    this.queues.set(documentId, tail);
+    void tail.then(() => {
+      if (this.queues.get(documentId) === tail) this.queues.delete(documentId);
+    });
+    return run;
+  }
+}
+
+function applyStored(doc: PMNode, records: Array<{ step: unknown }>): PMNode {
+  for (const record of records) {
+    const result = Step.fromJSON(schema, record.step).apply(doc);
+    if (!result.doc) throw new Error(`stored step no longer applies: ${result.failed}`);
+    doc = result.doc;
+  }
+  return doc;
+}

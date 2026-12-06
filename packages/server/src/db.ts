@@ -1,12 +1,9 @@
 import pg from "pg";
 
-/** The part of a pg pool the server uses; tests pass a stand-in. */
-export interface Database {
-  query(sql: string): Promise<unknown>;
-  end(): Promise<void>;
-}
+export type Pool = pg.Pool;
+export type Client = pg.PoolClient;
 
-export function createDatabase(url: string): Database {
+export function createPool(url: string): pg.Pool {
   const pool = new pg.Pool({ connectionString: url, max: 10 });
   // An idle connection dropped by PostgreSQL (restart, network) emits "error" on the pool.
   // Unhandled, it crashes the process; the next query simply opens a new connection.
@@ -16,11 +13,31 @@ export function createDatabase(url: string): Database {
   return pool;
 }
 
-export async function isDatabaseReachable(db: Database): Promise<boolean> {
+export async function isDatabaseReachable(pool: Pick<pg.Pool, "query">): Promise<boolean> {
   try {
-    await db.query("SELECT 1");
+    await pool.query("SELECT 1");
     return true;
   } catch {
     return false;
   }
+}
+
+/** Runs `fn` in a transaction; commits if it returns, rolls back if it throws. */
+export async function transaction<T>(pool: pg.Pool, fn: (client: Client) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export function isUniqueViolation(error: unknown): boolean {
+  return (error as { code?: string })?.code === "23505";
 }

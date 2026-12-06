@@ -4,21 +4,20 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
-import type { Database } from "./db.js";
 
-const up: Database = { query: async () => ({}), end: async () => {} };
-const down: Database = {
+type Db = { query: (sql: string) => Promise<unknown> };
+const up: Db = { query: async () => ({}) };
+const down: Db = {
   query: async () => {
     throw new Error("connection refused");
   },
-  end: async () => {},
 };
 
 let close: (() => void) | undefined;
 afterEach(() => close?.());
 
-async function start(db: Database, staticDir?: string) {
-  const server = createApp({ db, staticDir });
+async function start(db: Db, staticDir?: string) {
+  const server = createApp({ db: db as never, staticDir });
   await new Promise<void>((resolve) => server.listen(0, resolve));
   close = () => server.close();
   const { port } = server.address() as AddressInfo;

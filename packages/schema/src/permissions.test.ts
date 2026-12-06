@@ -1,0 +1,39 @@
+import { Transform } from "prosemirror-transform";
+import { describe, expect, it } from "vitest";
+import { checkStepsAllowed, schema, suggestSteps } from "./index.js";
+import { docOf, insertText, posOf } from "./test-helpers.js";
+
+const doc = docOf("T", "hello");
+const at = posOf(doc, "hello");
+const typing = insertText(new Transform(doc), "x", at).steps;
+const commenting = new Transform(doc).addMark(at, at + 5, schema.marks.comment.create({ thread_id: "t" })).steps;
+
+describe("checkStepsAllowed", () => {
+  it("refuses every change from a viewer", () => {
+    expect(checkStepsAllowed(doc, commenting, { id: "u", role: "viewer" })).toMatch(/viewer/);
+  });
+
+  it("lets a commenter comment but not edit", () => {
+    expect(checkStepsAllowed(doc, commenting, { id: "u", role: "commenter" })).toBeNull();
+    expect(checkStepsAllowed(doc, typing, { id: "u", role: "commenter" })).toMatch(/commenter/);
+  });
+
+  it("lets an editor edit", () => {
+    expect(checkStepsAllowed(doc, typing, { id: "u", role: "editor" })).toBeNull();
+  });
+
+  it("refuses a suggestion signed with someone else's name", () => {
+    const forged = suggestSteps(doc, typing, { authorId: "someone-else" })!.transform.steps;
+    expect(checkStepsAllowed(doc, forged, { id: "u", role: "editor" })).toMatch(/authored/);
+    const own = suggestSteps(doc, typing, { authorId: "u" })!.transform.steps;
+    expect(checkStepsAllowed(doc, own, { id: "u", role: "editor" })).toBeNull();
+  });
+
+  it("allows moving someone else's existing suggestion", () => {
+    const suggested = suggestSteps(doc, typing, { authorId: "other" })!.transform.doc;
+    const from = posOf(suggested, "x");
+    const slice = suggested.slice(from, from + 1);
+    const copy = new Transform(suggested).replace(suggested.content.size - 1, suggested.content.size - 1, slice).steps;
+    expect(checkStepsAllowed(suggested, copy, { id: "u", role: "owner" })).toBeNull();
+  });
+});

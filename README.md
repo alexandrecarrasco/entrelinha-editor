@@ -1,10 +1,10 @@
 # margin
 
 Collaborative structured documents with review at the centre: real-time editing,
-comments, suggestions and version history, built on ProseMirror and hosted by
-whoever uses it.
+comments, suggestions (including from AI agents) and version history, built on
+ProseMirror and hosted by whoever uses it.
 
-> Status: phase 1 of 8 (foundations). Nothing to edit yet.
+> Status: MVP. Phases 1–7 of the plan work end to end; phase 8 (public release) is next.
 
 ## Run it
 
@@ -14,30 +14,79 @@ Needs Docker with Compose.
 docker compose up
 ```
 
-Open <http://localhost:8080>. The page shows whether the server reaches the
-database. Data lives in the `pgdata` volume; `docker compose down -v` deletes it.
+Open <http://localhost:8080> and log in as `alice@example.com` or `bob@example.com`
+(password `password`). These accounts live in [Dex](https://dexidp.io), a local
+OpenID Connect provider started by the compose file; see [Identity](#identity) to use
+your own.
+
+Data lives in the `pgdata` and `assets` volumes; `docker compose down -v` deletes them.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `MARGIN_PORT` | `8080` | Port on this machine (bound to 127.0.0.1) |
 | `POSTGRES_PASSWORD` | `margin` | Database password; set your own outside local testing |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | local Dex | Identity provider |
+| `OIDC_INTERNAL_URL` | `http://dex:5556/dex` | Where the server reaches the provider, if not at the issuer URL |
+
+## What it does
+
+- **Structured documents.** One title, then paragraphs, headings, lists, quotes, code
+  blocks, callouts, images and rules. The schema decides what can go where, and the
+  server checks every change against the same schema the editor uses.
+- **Real-time editing.** Changes travel as ProseMirror steps over a WebSocket. The
+  server orders them, checks them and stores them before anyone else sees them; the
+  `steps` table is the source of truth and snapshots can be rebuilt from it.
+- **Roles.** Owner, editor, commenter, viewer, per document. Checked on the server for
+  every change.
+- **Comments.** Select text, comment, reply, resolve. Threads sit in the margin next to
+  their text and stay attached while others edit around it.
+- **Suggestions.** In *Suggesting* mode, typing marks text as inserted and deleting
+  marks it as deleted instead of removing it. Editors accept or reject each suggestion,
+  or all at once.
+- **AI agents.** An agent has its own identity and token. Its edits always arrive as
+  suggestions signed with its name; it cannot change text directly.
+- **History.** Name versions, compare any version with now (coloured by author), and
+  restore an old version. Restoring adds new steps; history is never cut.
+- **Export.** Markdown (suggestions kept as CriticMarkup), HTML, JSON.
+
+## AI agents
+
+In a document, **Share → Create agent** makes an agent, adds it as a commenter and
+shows its token once. The agent proposes edits as find/replace pairs:
+
+```sh
+curl -X POST http://localhost:8080/api/documents/<document id>/suggestions \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"edits": [{"find": "teh", "replace": "the"}, {"find": "an old sentence.", "replace": ""}]}'
+```
+
+Each edit becomes one suggestion covering only the words that change. The reply lists
+the suggestion ids and any `find` text that was not in the document (status 207 when
+some were missing).
+
+## Identity
+
+margin speaks OpenID Connect (authorization code with PKCE) to any provider. Register
+a client whose redirect URI is `<your address>/api/auth/callback`, then set
+`PUBLIC_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` on the `app`
+service and remove the `dex` service.
 
 ## Develop
 
-The repository has three packages:
-
 | Package | What it holds |
 | --- | --- |
-| `packages/schema` | The document schema, imported by both others so the server validates exactly what the editor produces |
-| `packages/server` | Node.js server: HTTP API, later the WebSocket authority, and the built web app |
-| `packages/web` | React + Vite editor |
+| `packages/schema` | Document schema, validation, suggestion mode, permissions, Markdown export. Used by both others, so the server validates exactly what the editor produces |
+| `packages/server` | Node.js server: HTTP API, WebSocket authority, OIDC login, PostgreSQL |
+| `packages/web` | React + Vite editor on `@handlewithcare/react-prosemirror` |
+| `e2e` | Browser tests (Playwright) |
 
 With Node 26 and pnpm 12 installed:
 
 ```sh
 pnpm install
-pnpm check            # build, typecheck, test
-pnpm --filter @margin/web dev
+pnpm check                       # build, typecheck, unit tests
+pnpm --filter @margin/web dev    # editor on :5173, API proxied to :3000
 ```
 
 Without Node on the host, `scripts/dev` runs any command in a Node container:
@@ -47,13 +96,31 @@ scripts/dev pnpm install
 scripts/dev pnpm check
 ```
 
-Tests that need PostgreSQL run when `DATABASE_URL` is set; with the Compose
-stack up:
+### Tests
 
-```sh
-DEV_NETWORK=margin_default DATABASE_URL=postgres://margin:margin@db:5432/margin \
-  scripts/dev pnpm test
-```
+| What | Command |
+| --- | --- |
+| Unit tests | `scripts/dev pnpm test` |
+| Integration (real PostgreSQL; creates and drops its own databases) | `docker compose up -d db && DEV_NETWORK=margin_default DATABASE_URL=postgres://margin:margin@db:5432/margin scripts/dev pnpm test` |
+| Whole stack through the API, with real logins | `docker compose up -d && E2E_URL=http://localhost:8080 DEV_NETWORK=host scripts/dev pnpm --filter @margin/server exec vitest run src/e2e.test.ts` |
+| Browser | `docker compose up -d && scripts/browser-test` (screenshots in `e2e/screenshots`) |
+
+The suggestion mode and the authority have property tests: hundreds of random edit
+sequences by several authors or clients, checking that documents stay valid, that
+rejecting every suggestion restores the original, and that all clients converge.
+
+`prosemirror-view` is pinned to the exact version `react-prosemirror` is built
+against (see `pnpm-workspace.yaml`); upgrade both together.
+
+## Known limits
+
+- Suggestion mode tracks text. Splitting a paragraph while typing goes in directly;
+  joining blocks, changing a block's type, formatting changes and deleting an image
+  cannot be suggested (the editor says so and keeps the text unchanged).
+- Images are stored on the server's disk; any logged-in user who has an image's id can
+  fetch it.
+- One server instance is what has been tested under load; several instances share
+  steps through PostgreSQL `LISTEN/NOTIFY`, covered by integration tests only.
 
 ## License
 

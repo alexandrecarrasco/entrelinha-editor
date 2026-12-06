@@ -1,0 +1,11 @@
+#!/usr/bin/env sh
+# Runs the browser tests (e2e/) against a running stack, in the Playwright container.
+#   docker compose up -d && scripts/browser-test
+set -e
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+exec docker run --rm --network host --ipc host \
+  --user "$(id -u):$(id -g)" -e HOME=/work/.cache/home \
+  -e E2E_URL="${E2E_URL:-http://localhost:8080}" \
+  -v "$ROOT":/work -w /work/e2e \
+  mcr.microsoft.com/playwright:v1.65.2-noble \
+  ./node_modules/.bin/playwright test "$@"

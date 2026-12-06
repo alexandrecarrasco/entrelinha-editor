@@ -17,8 +17,9 @@ RUN pnpm build \
 
 # --- runtime: the server with production dependencies and the built web app ---
 FROM node:26-bookworm-slim
-ENV NODE_ENV=production PORT=3000 STATIC_DIR=/app/web
+ENV NODE_ENV=production PORT=3000 STATIC_DIR=/app/web ASSETS_DIR=/data/assets
 WORKDIR /app
+RUN mkdir -p /data/assets && chown node:node /data/assets
 COPY --from=build /out ./
 COPY --from=build /app/packages/web/dist ./web
 USER node

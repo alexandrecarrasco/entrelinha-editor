@@ -20,6 +20,7 @@ exec docker run --rm $TTY $PORTS \
   -e npm_config_cache=/work/.cache/npm \
   -e DATABASE_URL \
   -e CI \
+  -e E2E_URL \
   -v "$ROOT":/work -w /work \
   "$NODE_IMAGE" \
   sh -c '

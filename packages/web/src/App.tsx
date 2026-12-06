@@ -1,28 +1,61 @@
 import { useEffect, useState } from "react";
-import { schema } from "@margin/schema";
+import { api, ApiError, loginUrl, type Me } from "./api.js";
+import { DocumentPage } from "./pages/DocumentPage.js";
+import { DocumentsPage } from "./pages/DocumentsPage.js";
+import { navigate, usePath } from "./router.js";
 
-type Health = "checking" | "ok" | "unavailable";
+type Session = { status: "loading" } | { status: "anonymous" } | { status: "error"; message: string } | { status: "in"; me: Me };
 
 export function App() {
-  const [health, setHealth] = useState<Health>("checking");
+  const [session, setSession] = useState<Session>({ status: "loading" });
+  const path = usePath();
 
   useEffect(() => {
-    fetch("/api/health")
-      .then((res) => res.json() as Promise<{ database: string }>)
-      .then((body) => setHealth(body.database === "ok" ? "ok" : "unavailable"))
-      .catch(() => setHealth("unavailable"));
+    api<Me>("/api/me").then(
+      (me) => setSession({ status: "in", me }),
+      (e: unknown) =>
+        setSession(e instanceof ApiError && e.status === 401 ? { status: "anonymous" } : { status: "error", message: String(e) }),
+    );
   }, []);
 
+  if (session.status === "loading") return <main className="page-message">Loading…</main>;
+  if (session.status === "error") return <main className="page-message error">{session.message}</main>;
+  if (session.status === "anonymous") {
+    return (
+      <main className="login">
+        <h1>margin</h1>
+        <p>Collaborative documents with review at the centre.</p>
+        <a className="button primary" href={loginUrl()}>
+          Log in
+        </a>
+      </main>
+    );
+  }
+
+  const documentMatch = /^\/d\/([0-9a-f-]{36})$/.exec(path);
   return (
-    <main className="app">
-      <h1>margin</h1>
-      <p>Collaborative documents with review at the centre.</p>
-      <dl className="status">
-        <dt>Database</dt>
-        <dd data-state={health}>{health}</dd>
-        <dt>Schema nodes</dt>
-        <dd>{Object.keys(schema.nodes).length}</dd>
-      </dl>
-    </main>
+    <>
+      <nav className="appbar">
+        <a
+          href="/"
+          className="brand"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate("/");
+          }}
+        >
+          margin
+        </a>
+        <span className="spacer" />
+        <span className="meta">{session.me.display_name}</span>
+        <button
+          type="button"
+          onClick={() => void api("/api/auth/logout", { method: "POST" }).then(() => location.assign("/"))}
+        >
+          Log out
+        </button>
+      </nav>
+      {documentMatch ? <DocumentPage key={documentMatch[1]} documentId={documentMatch[1]!} me={session.me} /> : <DocumentsPage />}
+    </>
   );
 }

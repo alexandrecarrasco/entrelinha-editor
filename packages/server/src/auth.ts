@@ -1,0 +1,178 @@
+import { createHash, randomBytes } from "node:crypto";
+import type http from "node:http";
+import * as oidc from "openid-client";
+import type { Config } from "./config.js";
+import type { Pool } from "./db.js";
+import { cookie, HttpError, parseCookies, redirect } from "./http.js";
+
+export interface User {
+  id: string;
+  kind: "person" | "agent";
+  displayName: string;
+  email: string | null;
+}
+
+const SESSION_COOKIE = "margin_session";
+const LOGIN_COOKIE = "margin_login";
+const SESSION_DAYS = 30;
+
+export function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export function newToken(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+/** Who is making this request: a session cookie (people) or a bearer token (agents). */
+export async function authenticate(pool: Pool, req: http.IncomingMessage): Promise<User | null> {
+  const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
+  if (bearer) {
+    const { rows } = await pool.query(
+      "SELECT id, kind, display_name, email FROM users WHERE token_hash = $1 AND kind = 'agent'",
+      [hashToken(bearer)],
+    );
+    return rows[0] ? toUser(rows[0]) : null;
+  }
+  const session = parseCookies(req.headers.cookie).get(SESSION_COOKIE);
+  if (!session) return null;
+  const { rows } = await pool.query(
+    `SELECT u.id, u.kind, u.display_name, u.email
+       FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.id = $1 AND s.expires_at > now()`,
+    [hashToken(session)],
+  );
+  return rows[0] ? toUser(rows[0]) : null;
+}
+
+function toUser(row: { id: string; kind: "person" | "agent"; display_name: string; email: string | null }): User {
+  return { id: row.id, kind: row.kind, displayName: row.display_name, email: row.email };
+}
+
+/** Starts a session for `userId` and returns the Set-Cookie header value. */
+export async function createSession(pool: Pool, userId: string, secure: boolean): Promise<string> {
+  const token = newToken();
+  await pool.query(
+    `INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, now() + interval '${SESSION_DAYS} days')`,
+    [hashToken(token), userId],
+  );
+  return cookie(SESSION_COOKIE, token, { maxAge: SESSION_DAYS * 86400, secure });
+}
+
+/**
+ * OpenID Connect login against any provider (authorization code flow with PKCE).
+ * The provider is discovered on first use, so the server can start before it.
+ */
+export class OidcLogin {
+  private configuration: Promise<oidc.Configuration> | undefined;
+
+  constructor(
+    private readonly pool: Pool,
+    private readonly config: Config,
+  ) {}
+
+  get enabled() {
+    return Boolean(this.config.oidc);
+  }
+
+  private get secure() {
+    return this.config.publicUrl.startsWith("https:");
+  }
+
+  private discover(): Promise<oidc.Configuration> {
+    const settings = this.config.oidc;
+    if (!settings) throw new HttpError(503, "login_unavailable", "no identity provider configured");
+    if (!this.configuration) {
+      const insecure = settings.issuer.startsWith("http:");
+      const options: oidc.DiscoveryRequestOptions = {};
+      if (insecure) options.execute = [oidc.allowInsecureRequests];
+      // Inside a container network the provider may answer on another address than the one
+      // browsers use. Requests go to the internal address; the issuer stays the public one.
+      if (settings.internalUrl) {
+        const internal = settings.internalUrl;
+        const rewrite: oidc.CustomFetch = (url, init) =>
+          fetch(url.startsWith(settings.issuer) ? internal + url.slice(settings.issuer.length) : url, init as RequestInit);
+        options[oidc.customFetch] = rewrite;
+      }
+      this.configuration = oidc
+        .discovery(new URL(settings.issuer), settings.clientId, settings.clientSecret, undefined, options)
+        .then((configuration) => {
+          if (settings.internalUrl) configuration[oidc.customFetch] = options[oidc.customFetch]!;
+          return configuration;
+        });
+      this.configuration.catch(() => (this.configuration = undefined));
+    }
+    return this.configuration;
+  }
+
+  async start(res: http.ServerResponse, returnTo: string) {
+    const configuration = await this.discover().catch((error: unknown) => {
+      if (error instanceof HttpError) throw error;
+      console.error("identity provider unreachable:", error);
+      throw new HttpError(503, "login_unavailable", "identity provider unreachable");
+    });
+    const verifier = oidc.randomPKCECodeVerifier();
+    const state = oidc.randomState();
+    const url = oidc.buildAuthorizationUrl(configuration, {
+      redirect_uri: this.redirectUri,
+      scope: "openid email profile",
+      code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
+      code_challenge_method: "S256",
+      state,
+    });
+    const pending = JSON.stringify({ verifier, state, returnTo: safeReturnTo(returnTo) });
+    redirect(res, url.href, {
+      "set-cookie": cookie(LOGIN_COOKIE, pending, { maxAge: 600, secure: this.secure, path: "/api/auth" }),
+    });
+  }
+
+  async finish(req: http.IncomingMessage, res: http.ServerResponse) {
+    const configuration = await this.discover();
+    const raw = parseCookies(req.headers.cookie).get(LOGIN_COOKIE);
+    if (!raw) throw new HttpError(400, "login_expired", "login took too long; try again");
+    const pending = JSON.parse(raw) as { verifier: string; state: string; returnTo: string };
+
+    const current = new URL(req.url ?? "", this.config.publicUrl);
+    const tokens = await oidc.authorizationCodeGrant(configuration, current, {
+      pkceCodeVerifier: pending.verifier,
+      expectedState: pending.state,
+    });
+    const claims = tokens.claims();
+    if (!claims) throw new HttpError(502, "login_failed", "provider returned no ID token");
+
+    const email = typeof claims.email === "string" ? claims.email : null;
+    const name =
+      (typeof claims.name === "string" && claims.name) ||
+      (typeof claims.preferred_username === "string" && claims.preferred_username) ||
+      email ||
+      claims.sub;
+    const { rows } = await this.pool.query<{ id: string }>(
+      `INSERT INTO users (oidc_issuer, oidc_subject, email, display_name)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (oidc_issuer, oidc_subject)
+       DO UPDATE SET email = EXCLUDED.email, display_name = EXCLUDED.display_name
+       RETURNING id`,
+      [claims.iss, claims.sub, email, name],
+    );
+    const session = await createSession(this.pool, rows[0]!.id, this.secure);
+    redirect(res, pending.returnTo, {
+      "set-cookie": [session, cookie(LOGIN_COOKIE, "", { maxAge: 0, secure: this.secure, path: "/api/auth" })],
+    });
+  }
+
+  async logout(req: http.IncomingMessage, res: http.ServerResponse) {
+    const session = parseCookies(req.headers.cookie).get(SESSION_COOKIE);
+    if (session) await this.pool.query("DELETE FROM sessions WHERE id = $1", [hashToken(session)]);
+    res.writeHead(204, { "set-cookie": cookie(SESSION_COOKIE, "", { maxAge: 0, secure: this.secure }) });
+    res.end();
+  }
+
+  private get redirectUri() {
+    return new URL("/api/auth/callback", this.config.publicUrl).href;
+  }
+}
+
+/** Only same-site paths, so the login cannot be used to bounce users elsewhere. */
+function safeReturnTo(value: string) {
+  return value.startsWith("/") && !value.startsWith("//") ? value : "/";
+}

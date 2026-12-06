@@ -1,0 +1,29 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1f2328;
+  background: #fff;
+}
+
+.app {
+  max-width: 40rem;
+  margin: 4rem auto;
+  padding: 0 1rem;
+}
+
+.status {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+
+.status dd {
+  margin: 0;
+}
+
+.status dd[data-state="ok"] {
+  color: #1a7f37;
+}
+
+.status dd[data-state="unavailable"] {
+  color: #cf222e;
+}

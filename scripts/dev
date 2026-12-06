@@ -1,0 +1,29 @@
+#!/usr/bin/env sh
+# Runs a command with Node and pnpm inside a container, so the host needs only Docker.
+#   scripts/dev pnpm install
+#   scripts/dev pnpm test
+#   DEV_PORT=5173 scripts/dev pnpm --filter @margin/web dev --host
+set -e
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+NODE_IMAGE=node:26-bookworm-slim
+PNPM_VERSION=12.26.0
+
+TTY=""
+[ -t 0 ] && [ -t 1 ] && TTY="-it"
+PORTS=""
+[ -n "$DEV_PORT" ] && PORTS="-p $DEV_PORT:$DEV_PORT"
+
+exec docker run --rm $TTY $PORTS \
+  --user "$(id -u):$(id -g)" \
+  --network "${DEV_NETWORK:-bridge}" \
+  -e HOME=/work/.cache/home \
+  -e npm_config_cache=/work/.cache/npm \
+  -e DATABASE_URL \
+  -e CI \
+  -v "$ROOT":/work -w /work \
+  "$NODE_IMAGE" \
+  sh -c '
+    mkdir -p "$HOME"
+    [ -x /work/.cache/bin/pnpm ] || npm install --silent -g --prefix /work/.cache pnpm@'"$PNPM_VERSION"' >/dev/null
+    export PATH="/work/.cache/bin:$PATH"
+    exec "$@"' sh "$@"

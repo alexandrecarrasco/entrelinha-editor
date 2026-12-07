@@ -21,12 +21,33 @@ your own.
 
 Data lives in the `pgdata` and `assets` volumes; `docker compose down -v` deletes them.
 
+Set these in a `.env` file next to `docker-compose.yml`:
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `MARGIN_PORT` | `8080` | Port on this machine (bound to 127.0.0.1) |
+| `MARGIN_HOST` | `localhost` | The address people type in their browser; also used for the local login provider |
+| `MARGIN_BIND` | `127.0.0.1` | Address to listen on. `127.0.0.1` keeps it to this machine; this machine's network IP opens it to the network |
+| `MARGIN_PORT` | `8080` | Port for margin (the local login provider uses 5556) |
 | `POSTGRES_PASSWORD` | `margin` | Database password; set your own outside local testing |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | local Dex | Identity provider |
 | `OIDC_INTERNAL_URL` | `http://dex:5556/dex` | Where the server reaches the provider, if not at the issuer URL |
+
+### Opening it to your local network
+
+For example, for a machine at `192.168.1.20`, put this in `.env`:
+
+```sh
+MARGIN_HOST=192.168.1.20
+MARGIN_BIND=192.168.1.20
+MARGIN_PORT=8080
+```
+
+Then `docker compose up -d`, and others on the network open `http://192.168.1.20:8080`.
+The test accounts have the password `password`, so only do this on a network you trust.
+If the machine's address changes, update `.env` and run `docker compose up -d` again.
+
+Accounts belong to a login provider *address*: after changing `MARGIN_HOST`, logging in
+creates new accounts, and documents made under the old address are not visible to them.
 
 ## What it does
 
@@ -102,8 +123,8 @@ scripts/dev pnpm check
 | --- | --- |
 | Unit tests | `scripts/dev pnpm test` |
 | Integration (real PostgreSQL; creates and drops its own databases) | `docker compose up -d db && DEV_NETWORK=margin_default DATABASE_URL=postgres://margin:margin@db:5432/margin scripts/dev pnpm test` |
-| Whole stack through the API, with real logins | `docker compose up -d && E2E_URL=http://localhost:8080 DEV_NETWORK=host scripts/dev pnpm --filter @margin/server exec vitest run src/e2e.test.ts` |
-| Browser | `docker compose up -d && scripts/browser-test` (screenshots in `e2e/screenshots`) |
+| Whole stack through the API, with real logins (`E2E_URL` is where margin is) | `docker compose up -d && E2E_URL=http://localhost:8080 DEV_NETWORK=host scripts/dev pnpm --filter @margin/server exec vitest run src/e2e.test.ts` |
+| Browser (reads the address from `.env`) | `docker compose up -d && scripts/browser-test` (screenshots in `e2e/screenshots`) |
 
 The suggestion mode and the authority have property tests: hundreds of random edit
 sequences by several authors or clients, checking that documents stay valid, that

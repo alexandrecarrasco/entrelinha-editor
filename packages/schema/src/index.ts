@@ -4,3 +4,4 @@ export { createEmptyDoc, docFromJSON } from "./doc.js";
 export { toMarkdown } from "./markdown.js";
 export * from "./suggestions.js";
 export * from "./permissions.js";
+export { newUuid } from "./uuid.js";

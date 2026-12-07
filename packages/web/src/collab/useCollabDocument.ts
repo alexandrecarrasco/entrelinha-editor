@@ -1,5 +1,5 @@
 import { reactKeys } from "@handlewithcare/react-prosemirror";
-import { docFromJSON, schema, suggestSteps } from "@margin/schema";
+import { docFromJSON, newUuid, schema, suggestSteps } from "@margin/schema";
 import { collab, getVersion, receiveTransaction, sendableSteps } from "prosemirror-collab";
 import { history } from "prosemirror-history";
 import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
@@ -45,7 +45,7 @@ export interface CollabDocument {
 }
 
 export function useCollabDocument(documentId: string, userId: string): CollabDocument {
-  const clientId = useMemo(() => crypto.randomUUID(), []);
+  const clientId = useMemo(() => newUuid(), []);
   const [state, setState] = useState<EditorState | null>(null);
   const [role, setRole] = useState<Role | null>(null);
   const [status, setStatus] = useState<ConnectionStatus>("connecting");

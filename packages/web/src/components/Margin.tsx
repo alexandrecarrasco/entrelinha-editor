@@ -1,5 +1,5 @@
 import { useEditorEffect, useEditorEventCallback, useEditorState } from "@handlewithcare/react-prosemirror";
-import { listSuggestions, resolveSuggestions, schema } from "@margin/schema";
+import { listSuggestions, newUuid, resolveSuggestions, schema } from "@margin/schema";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, type Thread } from "../api.js";
 import { DIRECT } from "../collab/useCollabDocument.js";
@@ -137,7 +137,7 @@ function NewComment(props: Props & { "data-key": string }) {
     if (!props.pending || !body.trim()) return;
     setBusy(true);
     try {
-      const id = crypto.randomUUID();
+      const id = newUuid();
       await api(`/api/documents/${props.documentId}/threads`, { method: "POST", json: { id, body } });
       addMark(id, props.pending);
       props.onPendingDone();

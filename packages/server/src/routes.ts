@@ -198,7 +198,12 @@ export function createRouter(deps: RouteDeps) {
     } else {
       const email = field.string(body, "email", { max: 320 });
       const { rows } = await pool.query<{ id: string }>(
-        "SELECT id FROM users WHERE lower(email) = lower($1) AND kind = 'person'",
+        // The same email can belong to several accounts (one per identity provider, or after the
+        // provider's address changed): pick the one that logged in most recently.
+        `SELECT id FROM users u
+         WHERE lower(email) = lower($1) AND kind = 'person'
+         ORDER BY (SELECT max(s.expires_at) FROM sessions s WHERE s.user_id = u.id) DESC NULLS LAST, u.created_at DESC
+         LIMIT 1`,
         [email],
       );
       if (!rows[0]) throw new HttpError(404, "unknown_user", "no one with that email has logged in yet");

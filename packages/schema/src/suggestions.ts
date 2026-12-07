@@ -1,3 +1,4 @@
+import { newUuid } from "./uuid.js";
 import type { Mark, Node as PMNode } from "prosemirror-model";
 import {
   AddMarkStep,
@@ -63,7 +64,7 @@ export function suggestSteps(
   options: SuggestOptions = {},
 ): SuggestResult | null {
   const now = author.now ?? (() => new Date().toISOString());
-  const newId = author.newId ?? (() => crypto.randomUUID());
+  const newId = author.newId ?? newUuid;
   const out = new Transform(doc);
   let cursor: number | null = null;
 

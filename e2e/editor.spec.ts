@@ -226,3 +226,37 @@ test("a viewer cannot type and a commenter can only comment", async ({ browser }
   await expect(bob.getByRole("button", { name: /Comment/ })).toBeVisible();
   await expect(bob.getByRole("button", { name: "Bold (Ctrl+B)" })).toHaveCount(0);
 });
+
+test("undo works in Suggesting mode, and role changes reach an open document at once", async ({ browser }) => {
+  const alice = await loginAs(browser, "alice@example.com");
+  const bob = await loginAs(browser, "bob@example.com");
+  const id = await newDocument(alice);
+  await alice.locator(".doc-title").click();
+  await alice.keyboard.type("Live roles");
+  await alice.keyboard.press("Enter");
+  await alice.keyboard.type("Body text.");
+  await alice.request.put(`/api/documents/${id}/members`, { data: { email: "bob@example.com", role: "editor" } });
+
+  await bob.goto(`/d/${id}`);
+  await expect(bob.locator(".editor p")).toHaveText("Body text.");
+  await bob.getByRole("button", { name: "Suggesting" }).click();
+  await bob.locator(".editor p").click();
+  await bob.keyboard.press("End");
+  await bob.keyboard.type(" Extra.");
+  await expect(bob.locator(".editor ins")).toHaveText(" Extra.");
+  await bob.keyboard.press("Control+z");
+  await expect(bob.locator(".editor ins")).toHaveCount(0);
+  await expect(bob.locator(".editor p")).toHaveText("Body text.");
+  await expect(alice.locator(".editor p")).toHaveText("Body text.");
+
+  // The owner makes Bob a viewer: his open page turns read-only without a reload.
+  await alice.request.put(`/api/documents/${id}/members`, { data: { email: "bob@example.com", role: "viewer" } });
+  await expect(bob.locator(".badge", { hasText: "View only" })).toBeVisible();
+  await expect(bob.locator(".editor")).toHaveAttribute("contenteditable", "false");
+
+  // Then removes him: the page stops showing the document.
+  const info = await (await alice.request.get(`/api/documents/${id}`)).json();
+  const bobId = info.members.find((m: { email: string }) => m.email === "bob@example.com").id;
+  await alice.request.delete(`/api/documents/${id}/members/${bobId}`);
+  await expect(bob.getByText("you no longer have access to this document")).toBeVisible();
+});

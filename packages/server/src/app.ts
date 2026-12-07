@@ -41,13 +41,24 @@ export function createApp({ db, staticDir, api, upgrade }: AppOptions): http.Ser
   });
 
   server.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    if (upgrade && url.pathname === "/api/ws") upgrade(req, socket, head);
+    let pathname: string;
+    try {
+      pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    } catch {
+      socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+      return;
+    }
+    if (upgrade && pathname === "/api/ws") upgrade(req, socket, head);
     else socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
   });
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
-    const url = new URL(req.url ?? "/", "http://localhost");
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://localhost");
+    } catch {
+      throw new HttpError(400, "bad_request", "malformed address");
+    }
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("referrer-policy", "same-origin");
 

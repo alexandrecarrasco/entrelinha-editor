@@ -1,4 +1,4 @@
-import { Transform } from "prosemirror-transform";
+import { AddNodeMarkStep, Step, Transform } from "prosemirror-transform";
 import { describe, expect, it } from "vitest";
 import { checkStepsAllowed, suggestSteps } from "./index.js";
 import { docOf, insertText, posOf, schema } from "./test-helpers.js";
@@ -27,6 +27,30 @@ describe("checkStepsAllowed", () => {
     expect(checkStepsAllowed(doc, forged, { id: "u", role: "editor" })).toMatch(/authored/);
     const own = suggestSteps(doc, typing, { authorId: "u" })!.transform.steps;
     expect(checkStepsAllowed(doc, own, { id: "u", role: "editor" })).toBeNull();
+  });
+
+  it("refuses a forged suggestion on an inline node", () => {
+    const withBreak = new Transform(doc).insert(at, schema.nodes.hard_break!.create()).doc;
+    const forged = new AddNodeMarkStep(
+      at,
+      schema.marks.insertion!.create({ suggestion_id: "s", author_id: "victim", created_at: "2026-01-01T00:00:00Z" }),
+    );
+    expect(checkStepsAllowed(withBreak, [forged], { id: "u", role: "editor" })).toMatch(/authored/);
+  });
+
+  it("refuses kinds of change it does not know", () => {
+    class Unknown extends Step {
+      apply = () => {
+        throw new Error("not used");
+      };
+      getMap = () => {
+        throw new Error("not used");
+      };
+      invert = () => this;
+      map = () => this;
+      toJSON = () => ({ stepType: "unknown" });
+    }
+    expect(checkStepsAllowed(doc, [new Unknown()], { id: "u", role: "editor" })).toMatch(/unknown/);
   });
 
   it("allows moving someone else's existing suggestion", () => {

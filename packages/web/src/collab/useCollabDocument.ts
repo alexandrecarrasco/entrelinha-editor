@@ -1,7 +1,7 @@
 import { reactKeys } from "@handlewithcare/react-prosemirror";
 import { newUuid, suggestSteps } from "@entrelinha/schema";
 import { collab, getVersion, receiveTransaction, sendableSteps } from "prosemirror-collab";
-import { history } from "prosemirror-history";
+import { history, isHistoryTransaction } from "prosemirror-history";
 import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
 import { ReplaceStep, Step } from "prosemirror-transform";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -9,7 +9,7 @@ import { flushSync } from "react-dom";
 import type { Role } from "../api.js";
 import { EDITOR_EXTENSIONS, kit } from "../extensions.js";
 import { editorInputRules, editorKeymap } from "../editor/commands.js";
-import { activeThreadPlugin, presenceKey, presencePlugin, selectionSyncPlugin } from "../editor/plugins.js";
+import { activeThreadPlugin, pendingCommentPlugin, presenceKey, presencePlugin, selectionSyncPlugin } from "../editor/plugins.js";
 import { CollabConnection, type ConnectionStatus, type RemotePresence, type StepsMessage } from "./connection.js";
 
 /**
@@ -62,6 +62,8 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
   const ready = useRef(false);
   const early = useRef<StepsMessage[]>([]);
   const suggestingRef = useRef(false);
+  /** Why the server refused our last steps; set until a fresh copy of the document arrives. */
+  const refusedRef = useRef<string | null>(null);
   const presenceRef = useRef(new Map<string, RemotePresence>());
   const presenceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -165,9 +167,14 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
               editorInputRules(kit.schema),
               presencePlugin(),
               activeThreadPlugin(),
+              pendingCommentPlugin(),
             ],
           });
-          if (stateRef.current && sendableSteps(stateRef.current)) {
+          const refused = refusedRef.current;
+          refusedRef.current = null;
+          if (refused !== null) {
+            showNotice(`Your last change was not saved: ${refused}`);
+          } else if (stateRef.current && sendableSteps(stateRef.current)) {
             setError("The connection was reset and your last unsaved changes could not be kept.");
           }
           ready.current = true;
@@ -205,6 +212,9 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
         threads() {
           setThreadsRevision((n) => n + 1);
         },
+        role(newRole) {
+          setRole(newRole as Role);
+        },
         status(s) {
           setStatus(s);
           if (s !== "online") {
@@ -212,12 +222,19 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
             inFlight.current = false;
           }
         },
-        error(message, fatal) {
+        error(message, fatal, refused) {
           if (fatal) setError(message);
-          else showNotice(message);
+          else if (refused) {
+            // The refused steps would be sent again on every reconnect: drop them by joining
+            // afresh, which replaces the document with the server's copy.
+            refusedRef.current = message;
+            ready.current = false;
+            inFlight.current = false;
+            conn.reconnect();
+          } else showNotice(message);
         },
       },
-      () => (stateRef.current ? getVersion(stateRef.current) : null),
+      () => (stateRef.current && refusedRef.current === null ? getVersion(stateRef.current) : null),
     );
     connRef.current = conn;
     conn.open();
@@ -247,7 +264,8 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
     (tr: Transaction) => {
       const current = stateRef.current;
       if (!current) return;
-      if (tr.docChanged && suggestingRef.current && !tr.getMeta(DIRECT)) {
+      // Undo and redo replay what was already done (often a suggestion): they are not new edits.
+      if (tr.docChanged && suggestingRef.current && !tr.getMeta(DIRECT) && !isHistoryTransaction(tr)) {
         const converted = toSuggestion(current, tr, userId);
         if (!converted) {
           showNotice("This change can't be made as a suggestion. Switch to editing to make it.");

@@ -73,6 +73,11 @@ export class OidcLogin {
     private readonly onFirstLogin?: (userId: string) => Promise<unknown>,
   ) {}
 
+  /** The provider accounts are created under; people are found by email only within it. */
+  get issuer(): string | undefined {
+    return this.config.oidc?.issuer;
+  }
+
   get enabled() {
     return Boolean(this.config.oidc);
   }
@@ -132,7 +137,7 @@ export class OidcLogin {
     const configuration = await this.discover();
     const raw = parseCookies(req.headers.cookie).get(LOGIN_COOKIE);
     if (!raw) throw new HttpError(400, "login_expired", "login took too long; try again");
-    const pending = JSON.parse(raw) as { verifier: string; state: string; returnTo: string };
+    const pending = parsePending(raw);
 
     const current = new URL(req.url ?? "", this.config.publicUrl);
     const tokens = await oidc.authorizationCodeGrant(configuration, current, {
@@ -142,7 +147,8 @@ export class OidcLogin {
     const claims = tokens.claims();
     if (!claims) throw new HttpError(502, "login_failed", "provider returned no ID token");
 
-    const email = typeof claims.email === "string" ? claims.email : null;
+    // Sharing finds people by email, so keep only an address the provider has verified.
+    const email = typeof claims.email === "string" && claims.email_verified === true ? claims.email : null;
     const name =
       (typeof claims.name === "string" && claims.name) ||
       (typeof claims.preferred_username === "string" && claims.preferred_username) ||
@@ -177,7 +183,30 @@ export class OidcLogin {
   }
 }
 
-/** Only same-site paths, so the login cannot be used to bounce users elsewhere. */
-function safeReturnTo(value: string) {
-  return value.startsWith("/") && !value.startsWith("//") ? value : "/";
+/**
+ * Only paths on this site, so the login cannot be used to bounce people elsewhere.
+ * Browsers read `/\\host` as `//host` and drop tabs and line breaks, so those are refused
+ * too, and whatever is left must still resolve to this origin.
+ */
+export function safeReturnTo(value: string): string {
+  if (!value.startsWith("/") || value.startsWith("//") || /[\\\u0000-\u001f\u007f]/.test(value)) return "/";
+  const base = "http://entrelinha.invalid";
+  try {
+    const url = new URL(value, base);
+    return url.origin === base ? url.pathname + url.search + url.hash : "/";
+  } catch {
+    return "/";
+  }
+}
+
+function parsePending(raw: string): { verifier: string; state: string; returnTo: string } {
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof value.verifier === "string" && typeof value.state === "string" && typeof value.returnTo === "string") {
+      return { verifier: value.verifier, state: value.state, returnTo: safeReturnTo(value.returnTo) };
+    }
+  } catch {
+    // fall through
+  }
+  throw new HttpError(400, "login_expired", "login took too long; try again");
 }

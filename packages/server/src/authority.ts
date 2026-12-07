@@ -1,4 +1,4 @@
-import { checkDocument, checkStepsAllowed, type Kit, type Role } from "@entrelinha/schema";
+import { checkDocument, checkStepsAllowed, documentTitle, NOT_YOUR_SUGGESTION, type Kit, type Role } from "@entrelinha/schema";
 import type { Node as PMNode } from "prosemirror-model";
 import { Step } from "prosemirror-transform";
 import { isUniqueViolation, transaction, type Pool } from "./db.js";
@@ -50,6 +50,8 @@ export interface AuthorityOptions {
  */
 export class Authority {
   private readonly docs = new Map<string, Promise<LoadedDocument>>();
+  /** Documents someone has open over a WebSocket: kept in memory until the last one leaves. */
+  private readonly open = new Set<string>();
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly snapshotEvery: number;
 
@@ -64,8 +66,41 @@ export class Authority {
 
   /** The current document and version. */
   async current(documentId: string): Promise<{ doc: PMNode; version: number }> {
-    const loaded = await this.load(documentId);
-    return { doc: loaded.doc, version: loaded.version };
+    try {
+      const loaded = await this.load(documentId);
+      return { doc: loaded.doc, version: loaded.version };
+    } finally {
+      this.dropIfClosed(documentId);
+    }
+  }
+
+  /** Keeps a document in memory while it is open (the hub calls this when a room opens). */
+  retain(documentId: string): void {
+    this.open.add(documentId);
+  }
+
+  /** The last person closed the document: snapshot it if needed, then let it go. */
+  async release(documentId: string): Promise<void> {
+    this.open.delete(documentId);
+    await this.flush(documentId);
+    this.dropIfClosed(documentId);
+  }
+
+  /**
+   * Forgets a document no one has open, once whatever is queued for it has run. Requests
+   * through the API (export, an agent's suggestions) load documents too; without this they
+   * would stay in memory until the server restarts.
+   */
+  private dropIfClosed(documentId: string): void {
+    if (this.open.has(documentId)) return;
+    void this.exclusive(documentId, async () => {
+      if (!this.open.has(documentId)) this.docs.delete(documentId);
+    });
+  }
+
+  /** How many documents are held in memory (for tests). */
+  get loadedCount(): number {
+    return this.docs.size;
   }
 
   /** Steps committed after `version`, from the database. */
@@ -104,12 +139,12 @@ export class Authority {
     actor: Actor,
     build: (doc: PMNode) => Step[] | null,
   ): Promise<SubmitResult> {
-    return this.exclusive(documentId, async () => {
+    return this.exclusive(documentId, async (): Promise<SubmitResult> => {
       const loaded = await this.load(documentId);
       const steps = build(loaded.doc);
       if (!steps || steps.length === 0) return { ok: true, version: loaded.version };
       return this.commit(loaded, actor, steps, "server");
-    });
+    }).finally(() => this.dropIfClosed(documentId));
   }
 
   /** Rebuilds the document as it was at `version`: nearest snapshot, then the steps after it. */
@@ -147,7 +182,12 @@ export class Authority {
   }
 
   private async commit(loaded: LoadedDocument, actor: Actor, steps: Step[], clientId: string): Promise<SubmitResult> {
-    const forbidden = checkStepsAllowed(loaded.doc, steps, actor);
+    let forbidden = checkStepsAllowed(loaded.doc, steps, actor);
+    if (forbidden === NOT_YOUR_SUGGESTION) {
+      // Undoing an accept, or restoring a version, brings back suggestions the document no
+      // longer has. Those are allowed: they were made by their authors, earlier.
+      forbidden = checkStepsAllowed(loaded.doc, steps, actor, await this.pastSuggestions(loaded.id));
+    }
     if (forbidden) return { ok: false, reason: "forbidden", message: forbidden };
 
     let doc = loaded.doc;
@@ -181,7 +221,7 @@ export class Authority {
         );
         await client.query("UPDATE documents SET title = $2, updated_at = now() WHERE id = $1", [
           loaded.id,
-          doc.firstChild?.textContent ?? "",
+          documentTitle(doc),
         ]);
         if (this.options.notify) {
           await client.query("SELECT pg_notify('entrelinha_events', $1)", [
@@ -206,6 +246,20 @@ export class Authority {
       void this.snapshot(loaded);
     }
     return { ok: true, version: newVersion };
+  }
+
+  /** Every suggestion the document has ever had (id → author), from its snapshots and steps. */
+  private async pastSuggestions(documentId: string): Promise<Map<string, string>> {
+    const { rows } = await this.pool.query<{ id: string | null; author: string | null }>(
+      `SELECT DISTINCT m->'attrs'->>'suggestion_id' AS id, m->'attrs'->>'author_id' AS author
+         FROM (SELECT step AS j FROM steps WHERE document_id = $1
+               UNION ALL SELECT doc FROM snapshots WHERE document_id = $1) AS source,
+              LATERAL jsonb_path_query(source.j, 'lax $.** ? (@.type == "insertion" || @.type == "deletion")') AS m`,
+      [documentId],
+    );
+    const authors = new Map<string, string>();
+    for (const row of rows) if (row.id && row.author) authors.set(row.id, row.author);
+    return authors;
   }
 
   /** Writes the in-memory document as a snapshot. Failures only cost load time later. */

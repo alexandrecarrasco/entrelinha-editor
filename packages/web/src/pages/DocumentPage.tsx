@@ -10,7 +10,7 @@ import { Margin, type PendingComment } from "../components/Margin.js";
 import { ShareDialog } from "../components/ShareDialog.js";
 import { Toolbar } from "../components/Toolbar.js";
 import { EditableContext, nodeViewComponents } from "../editor/nodeViews.js";
-import { threadAtSelection, activeThreadKey } from "../editor/plugins.js";
+import { threadAtSelection, activeThreadKey, pendingCommentKey } from "../editor/plugins.js";
 import { navigate } from "../router.js";
 
 export function DocumentPage({ documentId, me }: { documentId: string; me: Me }) {
@@ -195,7 +195,9 @@ function CommentButton({ onComment }: { onComment: (range: PendingComment) => vo
   const state = useEditorState();
   const start = useEditorEventCallback((view) => {
     if (!view || view.state.selection.empty) return;
-    onComment({ from: view.state.selection.from, to: view.state.selection.to });
+    const range = { from: view.state.selection.from, to: view.state.selection.to };
+    view.dispatch(view.state.tr.setMeta(pendingCommentKey, range));
+    onComment(range);
   });
   return (
     <button

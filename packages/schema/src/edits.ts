@@ -59,10 +59,32 @@ export function suggestEdits(doc: PMNode, edits: readonly TextEdit[], author: Su
       notFound.push(edit.find);
       continue;
     }
+    const before = out.steps.length;
     for (const step of suggested.transform.steps) out.step(step);
-    suggestionIds.push(id);
+    // Report the suggestions that now cover the edit: usually `id`, but an edit next to a
+    // suggestion by the same author joins that one instead.
+    const mapping = out.mapping.slice(before);
+    const start = mapping.map(from, -1);
+    const end = Math.max(start, mapping.map(to, 1));
+    for (const markId of suggestionIdsIn(out.doc, start, end)) {
+      if (!suggestionIds.includes(markId)) suggestionIds.push(markId);
+    }
   }
   return { transform: out, suggestionIds, notFound };
+}
+
+/** The ids of the suggestions with text between `from` and `to`. */
+function suggestionIdsIn(doc: PMNode, from: number, to: number): string[] {
+  const ids: string[] = [];
+  doc.nodesBetween(from, to, (node) => {
+    for (const mark of node.marks) {
+      const id = mark.attrs.suggestion_id as unknown;
+      if ((mark.type.name === "insertion" || mark.type.name === "deletion") && typeof id === "string" && !ids.includes(id)) {
+        ids.push(id);
+      }
+    }
+  });
+  return ids;
 }
 
 /** Finds `needle` inside one textblock; text already suggested for deletion is skipped. */
@@ -80,8 +102,7 @@ export function findText(doc: PMNode, needle: string): { from: number; to: numbe
         positions.push(pos + 1 + offset + i);
       }
     });
-    const index = text.indexOf(needle);
-    if (index >= 0) {
+    for (let index = text.indexOf(needle); index >= 0 && !found; index = text.indexOf(needle, index + 1)) {
       const from = positions[index]!;
       const to = positions[index + needle.length - 1]! + 1;
       // The match must be contiguous in the document (no deleted text inside it).

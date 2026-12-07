@@ -1,4 +1,4 @@
-import { createKit } from "@entrelinha/schema";
+import { createKit, resolveSuggestions, suggestSteps } from "@entrelinha/schema";
 
 const kit = createKit();
 const { schema } = kit;
@@ -6,7 +6,8 @@ const createEmptyDoc = (title: string) => kit.createEmptyDoc(title);
 import fc from "fast-check";
 import { collab, getVersion, receiveTransaction, sendableSteps } from "prosemirror-collab";
 import { EditorState, TextSelection } from "prosemirror-state";
-import { Step } from "prosemirror-transform";
+import { Fragment, Slice } from "prosemirror-model";
+import { ReplaceStep, Step, Transform } from "prosemirror-transform";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Authority, type StepRecord } from "./authority.js";
 import { createDocument, createTestDatabase, createUser, databaseUrl } from "./test-db.js";
@@ -199,6 +200,56 @@ describe.skipIf(!databaseUrl)("Authority", () => {
     });
     const { rows } = await db.pool.query("SELECT count(*)::int AS n FROM steps WHERE document_id = $1", [documentId]);
     expect(rows[0].n).toBe(0);
+  });
+
+  it("lets a restore or an undo bring back someone else's suggestion, but not invent one", async () => {
+    const documentId = await createDocument(db.pool, owner);
+    const authority = new Authority(db.pool, kit);
+    const json = (steps: readonly Step[]) => steps.map((s) => s.toJSON());
+
+    // The commenter's account suggests a word (as an editor would), then the owner accepts it.
+    const start = (await authority.current(documentId)).doc;
+    const typing = new Transform(start).insert(start.content.size - 1, schema.text("draft")).steps;
+    const suggested = suggestSteps(start, typing, { authorId: commenter })!.transform.steps;
+    expect(await authority.submit(documentId, { id: commenter, role: "editor" }, 0, json(suggested), "c")).toMatchObject({ ok: true });
+    const { doc: withSuggestion, version: suggestedAt } = await authority.current(documentId);
+    const accept = resolveSuggestions(withSuggestion, "accept").steps;
+    const accepted = await authority.submit(documentId, { id: owner, role: "owner" }, suggestedAt, json(accept), "o");
+    expect(accepted).toMatchObject({ ok: true });
+
+    // Restoring the version that had the suggestion: allowed.
+    const restore = await authority.submitServer(documentId, { id: owner, role: "owner" }, (doc) => [
+      new ReplaceStep(0, doc.content.size, new Slice(Fragment.from(withSuggestion.content), 0, 0)),
+    ]);
+    expect(restore).toMatchObject({ ok: true });
+    expect((await authority.current(documentId)).doc.eq(withSuggestion)).toBe(true);
+
+    // A new suggestion signed with the commenter's name: still refused.
+    const now = (await authority.current(documentId)).doc;
+    const forged = suggestSteps(now, new Transform(now).insert(1, schema.text("x")).steps, {
+      authorId: commenter,
+    })!.transform.steps;
+    const version = (await authority.current(documentId)).version;
+    expect(await authority.submit(documentId, { id: owner, role: "owner" }, version, json(forged), "o")).toMatchObject({
+      ok: false,
+      reason: "forbidden",
+    });
+  });
+
+  it("keeps in memory only the documents someone has open", async () => {
+    const authority = new Authority(db.pool, kit);
+    const viaApi = await createDocument(db.pool, owner);
+    const viaSocket = await createDocument(db.pool, owner);
+    await authority.current(viaApi);
+    authority.retain(viaSocket);
+    await authority.current(viaSocket);
+    await authority.submitServer(viaApi, { id: owner, role: "owner" }, () => null);
+    await authority.current(viaApi); // runs after the queued drops
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(authority.loadedCount).toBe(1);
+    await authority.release(viaSocket);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(authority.loadedCount).toBe(0);
   });
 
   it("stamps each stored step with the user, and rebuilds any past version", async () => {

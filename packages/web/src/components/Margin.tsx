@@ -3,7 +3,7 @@ import { listSuggestions, newUuid, resolveSuggestions } from "@entrelinha/schema
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, type Thread } from "../api.js";
 import { DIRECT } from "../collab/useCollabDocument.js";
-import { activeThreadKey, threadRanges } from "../editor/plugins.js";
+import { activeThreadKey, pendingCommentKey, threadRanges } from "../editor/plugins.js";
 
 export interface PendingComment {
   from: number;
@@ -38,7 +38,8 @@ export function Margin(props: Props) {
 
   const items: Item[] = [];
   if (state) {
-    if (props.pending) items.push({ kind: "pending", key: "pending", from: props.pending.from });
+    const pendingRange = props.pending ? pendingCommentKey.getState(state) : null;
+    if (props.pending) items.push({ kind: "pending", key: "pending", from: pendingRange?.from ?? props.pending.from });
     const ranges = threadRanges(state);
     for (const thread of props.threads) {
       const range = ranges.find((r) => r.threadId === thread.id);
@@ -123,23 +124,29 @@ export function Margin(props: Props) {
 function NewComment(props: Props & { "data-key": string }) {
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
-  const addMark = useEditorEventCallback((view, threadId: string, range: PendingComment) => {
-    if (!view) return;
-    const size = view.state.doc.content.size;
-    const from = Math.min(range.from, size);
-    const to = Math.min(range.to, size);
-    const tr = view.state.tr.addMark(from, to, view.state.schema.marks.comment!.create({ thread_id: threadId })).setMeta(DIRECT, true);
-    view.dispatch(tr);
+  // Read where the commented text is now: others may have edited above it since.
+  const currentRange = useEditorEventCallback((view) => (view ? pendingCommentKey.getState(view.state) : null));
+  const addMark = useEditorEventCallback((view, threadId: string) => {
+    const range = view && pendingCommentKey.getState(view.state);
+    if (!view || !range) return false;
+    const mark = view.state.schema.marks.comment!.create({ thread_id: threadId });
+    view.dispatch(view.state.tr.addMark(range.from, range.to, mark).setMeta(DIRECT, true).setMeta(pendingCommentKey, null));
+    return true;
   });
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!props.pending || !body.trim()) return;
+    if (!currentRange()) {
+      alert("The text you were commenting on has been deleted.");
+      props.onPendingDone();
+      return;
+    }
     setBusy(true);
     try {
       const id = newUuid();
       await api(`/api/documents/${props.documentId}/threads`, { method: "POST", json: { id, body } });
-      addMark(id, props.pending);
+      if (!addMark(id)) alert("The text you were commenting on was deleted while you wrote; the comment has no place in the text.");
       props.onPendingDone();
       props.onThreadsChanged();
     } catch (error) {

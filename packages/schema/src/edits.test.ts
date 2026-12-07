@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commonEnds, suggestEdits } from "./edits.js";
+import { commonEnds, findText, suggestEdits } from "./edits.js";
 import { listSuggestions, resolveSuggestions } from "./suggestions.js";
 import { schema } from "./test-helpers.js";
 
@@ -68,4 +68,39 @@ describe("suggestEdits", () => {
     expect(april).toBe(true);
     expect(resolveSuggestions(suggested, "reject").doc.eq(doc)).toBe(true);
   });
+
+  it("finds a later match when the first one has suggested-deleted text inside it", () => {
+    const deleted = schema.marks.deletion!.create({ suggestion_id: "d", author_id: "a", created_at: "2026-01-01T00:00:00Z" });
+    const mixed = schema.node("doc", null, [
+      schema.node("title", null, [schema.text("T")]),
+      schema.node("paragraph", null, [schema.text("ab"), schema.text("X", [deleted]), schema.text("c, abc")]),
+    ]);
+    const range = findText(mixed, "abc")!;
+    expect(mixed.textBetween(range.from, range.to)).toBe("abc");
+    expect(range.from).toBeGreaterThan(posOfComma(mixed));
+  });
+
+  it("reports only suggestion ids that are in the document", () => {
+    let k = 0;
+    const joined = suggestEdits(
+      doc,
+      [
+        { find: "We ship", replace: "We will ship" },
+        { find: "We will ship", replace: "We will now ship" },
+      ],
+      { authorId: "agent", newId: () => `j${++k}` },
+    );
+    const inDoc = new Set(listSuggestions(joined.transform.doc).map((s) => s.id));
+    expect(listSuggestions(joined.transform.doc).map((s) => s.inserted)).toEqual(["will now "]); // joined into one
+    expect(joined.suggestionIds).toEqual(["j1"]);
+    for (const id of joined.suggestionIds) expect(inDoc.has(id)).toBe(true);
+  });
 });
+
+function posOfComma(doc: import("prosemirror-model").Node) {
+  let at = -1;
+  doc.descendants((node, pos) => {
+    if (node.isText && node.text!.includes(",")) at = pos + node.text!.indexOf(",");
+  });
+  return at;
+}

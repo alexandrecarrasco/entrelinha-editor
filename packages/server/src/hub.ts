@@ -18,7 +18,8 @@ import { isUuid } from "./http.js";
  *   both             presence  { anchor, head } / { client_id, user, anchor, head }
  *   server → client  left      { client_id }
  *   server → client  threads   {}                          comment threads changed: refetch
- *   server → client  error     { message, fatal? }
+ *   server → client  role      { role }                    the owner changed this person's role
+ *   server → client  error     { message, fatal?, refused? }  refused: the last steps were not stored
  */
 
 interface Peer {
@@ -34,6 +35,8 @@ export interface Hub {
   handleUpgrade(req: http.IncomingMessage, socket: import("node:stream").Duplex, head: Buffer): void;
   /** Tells every instance's clients of a document that its comment threads changed. */
   threadsChanged(documentId: string): Promise<void>;
+  /** Tells every instance that a document's members changed: connections are checked again. */
+  membersChanged(documentId: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -45,7 +48,21 @@ export function userColor(userId: string) {
   return COLORS[Math.abs(h) % COLORS.length]!;
 }
 
-export function createHub(pool: Pool, databaseUrl: string, kit: Kit): { hub: Hub; authority: Authority } {
+export interface HubOptions {
+  /**
+   * Where people open entrelinha. Browsers send the page's origin with a WebSocket request
+   * (and the login cookie, whatever page asks); a request from any other origin is refused.
+   */
+  publicUrl?: string;
+}
+
+export function createHub(
+  pool: Pool,
+  databaseUrl: string,
+  kit: Kit,
+  options: HubOptions = {},
+): { hub: Hub; authority: Authority } {
+  const allowedOrigin = options.publicUrl ? new URL(options.publicUrl).origin : undefined;
   const rooms = new Map<string, Set<Peer>>();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 5 * 1024 * 1024 });
 
@@ -105,7 +122,10 @@ export function createHub(pool: Pool, databaseUrl: string, kit: Kit): { hub: Hub
     peer.clientId = typeof msg.client_id === "string" ? msg.client_id.slice(0, 64) : crypto.randomUUID();
 
     let room = rooms.get(documentId);
-    if (!room) rooms.set(documentId, (room = new Set()));
+    if (!room) {
+      rooms.set(documentId, (room = new Set()));
+      authority.retain(documentId);
+    }
     room.add(peer);
 
     const presence = [...room].filter((p) => p !== peer && p.presence).map(publicPresence);
@@ -137,14 +157,15 @@ export function createHub(pool: Pool, databaseUrl: string, kit: Kit): { hub: Hub
     const role = await roleOf(documentId, peer.user.id);
     if (!role || !canComment(role)) {
       peer.role = role;
-      return send(peer, { type: "error", message: "your role does not allow changes", fatal: !role });
+      if (role) send(peer, { type: "role", role });
+      return send(peer, { type: "error", message: "your role does not allow changes", fatal: !role, refused: true });
     }
     peer.role = role;
     const clientId = typeof client_id === "string" ? client_id.slice(0, 64) : peer.clientId!;
     const result = await authority.submit(documentId, { id: peer.user.id, role }, version, steps, clientId);
     if (!result.ok) {
       if (result.reason === "version") send(peer, { type: "rejected", version: result.version });
-      else send(peer, { type: "error", message: result.message });
+      else send(peer, { type: "error", message: result.message, refused: true });
     }
   }
 
@@ -156,17 +177,33 @@ export function createHub(pool: Pool, databaseUrl: string, kit: Kit): { hub: Hub
     broadcast(peer.documentId, { type: "presence", ...publicPresence(peer) }, peer);
   }
 
+  /** After a member change: disconnect people who lost access, tell the others their role. */
+  async function recheckMembers(documentId: string) {
+    const room = rooms.get(documentId);
+    if (!room) return;
+    for (const peer of [...room]) {
+      const role = await roleOf(documentId, peer.user.id);
+      if (!role) {
+        send(peer, { type: "error", message: "you no longer have access to this document", fatal: true });
+        peer.socket.close();
+        onClose(peer);
+      } else if (role !== peer.role) {
+        peer.role = role;
+        send(peer, { type: "role", role });
+      }
+    }
+  }
+
   function onClose(peer: Peer) {
     const documentId = peer.documentId;
     if (!documentId) return;
+    peer.documentId = undefined; // closing twice (recheck, then the socket event) is harmless
     const room = rooms.get(documentId);
     room?.delete(peer);
     broadcast(documentId, { type: "left", client_id: peer.clientId });
     if (room && room.size === 0) {
       rooms.delete(documentId);
-      void authority.flush(documentId).then(() => {
-        if (!rooms.has(documentId)) authority.evict(documentId);
-      });
+      void authority.release(documentId);
     }
   }
 
@@ -199,13 +236,27 @@ export function createHub(pool: Pool, databaseUrl: string, kit: Kit): { hub: Hub
   });
 
   // Other server instances commit steps too; PostgreSQL tells us which documents moved.
-  const listener = listen(databaseUrl, (event) => {
+  const listener = listen(databaseUrl, onEvent, () => {
+    // Notifications sent while we were not listening are lost: refresh every open document.
+    for (const documentId of rooms.keys()) onEvent({ kind: "steps", documentId });
+    for (const documentId of rooms.keys()) onEvent({ kind: "threads", documentId });
+    for (const documentId of rooms.keys()) onEvent({ kind: "members", documentId });
+  });
+  function onEvent(event: HubEvent) {
     if (event.kind === "steps") void authority.catchUp(event.documentId);
     if (event.kind === "threads") broadcast(event.documentId, { type: "threads" });
-  });
+    if (event.kind === "members") {
+      recheckMembers(event.documentId).catch((error: unknown) => console.error("member recheck failed:", error));
+    }
+  }
 
   const hub: Hub = {
     handleUpgrade(req, socket, head) {
+      const origin = req.headers.origin;
+      if (allowedOrigin && origin && origin !== allowedOrigin) {
+        socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+        return;
+      }
       authenticate(pool, req)
         .then((user) => {
           if (!user) {
@@ -219,6 +270,9 @@ export function createHub(pool: Pool, databaseUrl: string, kit: Kit): { hub: Hub
     async threadsChanged(documentId) {
       await pool.query("SELECT pg_notify('entrelinha_events', $1)", [JSON.stringify({ kind: "threads", documentId })]);
     },
+    async membersChanged(documentId) {
+      await pool.query("SELECT pg_notify('entrelinha_events', $1)", [JSON.stringify({ kind: "members", documentId })]);
+    },
     async close() {
       for (const client of wss.clients) client.terminate();
       wss.close();
@@ -229,14 +283,18 @@ export function createHub(pool: Pool, databaseUrl: string, kit: Kit): { hub: Hub
 }
 
 interface HubEvent {
-  kind: "steps" | "threads";
+  kind: "steps" | "threads" | "members";
   documentId: string;
 }
 
-/** A dedicated connection that LISTENs for entrelinha_events and reconnects when dropped. */
-function listen(databaseUrl: string, onEvent: (event: HubEvent) => void) {
+/**
+ * A dedicated connection that LISTENs for entrelinha_events and reconnects when dropped.
+ * `onReconnect` runs after each reconnection (not the first connection).
+ */
+function listen(databaseUrl: string, onEvent: (event: HubEvent) => void, onReconnect: () => void) {
   let client: pg.Client | undefined;
   let closed = false;
+  let connectedBefore = false;
   let retry: NodeJS.Timeout | undefined;
 
   async function connect() {
@@ -256,6 +314,8 @@ function listen(databaseUrl: string, onEvent: (event: HubEvent) => void) {
       await c.connect();
       await c.query("LISTEN entrelinha_events");
       client = c;
+      if (connectedBefore) onReconnect();
+      connectedBefore = true;
     } catch {
       c.end().catch(() => {});
       reconnect();

@@ -55,6 +55,29 @@ function cursorWidget(p: RemotePresence) {
   return caret;
 }
 
+/**
+ * The text a comment is being written about. It follows other people's edits while the
+ * comment is typed, and becomes null if that text is deleted.
+ */
+export const pendingCommentKey = new PluginKey<{ from: number; to: number } | null>("pendingComment");
+
+export function pendingCommentPlugin() {
+  return new Plugin<{ from: number; to: number } | null>({
+    key: pendingCommentKey,
+    state: {
+      init: () => null,
+      apply: (tr, value) => {
+        const meta = tr.getMeta(pendingCommentKey) as { from: number; to: number } | null | undefined;
+        if (meta !== undefined) return meta;
+        if (!value || !tr.docChanged) return value;
+        const from = tr.mapping.map(value.from, 1);
+        const to = tr.mapping.map(value.to, -1);
+        return from < to ? { from, to } : null;
+      },
+    },
+  });
+}
+
 /** Highlights the comment thread the user is looking at. */
 export const activeThreadKey = new PluginKey<string | null>("activeThread");
 

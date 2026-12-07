@@ -68,3 +68,22 @@ describe("static files", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("malformed addresses", () => {
+  it("answers 400 to a WebSocket upgrade it cannot parse, and keeps running", async () => {
+    const base = await start(up);
+    const { port } = new URL(base);
+    const net = await import("node:net");
+    const reply = await new Promise<string>((resolve, reject) => {
+      const socket = net.connect(Number(port), "127.0.0.1", () => {
+        socket.write("GET //[ HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+      });
+      let data = "";
+      socket.on("data", (chunk) => (data += chunk));
+      socket.on("end", () => resolve(data));
+      socket.on("error", reject);
+    });
+    expect(reply).toMatch(/^HTTP\/1.1 400/);
+    expect((await fetch(`${base}/api/health`)).status).toBe(200);
+  });
+});

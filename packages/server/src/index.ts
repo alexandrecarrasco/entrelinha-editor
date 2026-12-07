@@ -16,7 +16,7 @@ const applied = await migrate(pool);
 if (applied.length) console.log(`applied migrations: ${applied.join(", ")}`);
 
 const kit = createKit(EXTENSIONS);
-const { hub, authority } = createHub(pool, config.databaseUrl, kit);
+const { hub, authority } = createHub(pool, config.databaseUrl, kit, { publicUrl: config.publicUrl });
 const login = new OidcLogin(
   pool,
   config,

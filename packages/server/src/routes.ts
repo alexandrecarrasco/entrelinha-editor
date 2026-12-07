@@ -195,16 +195,14 @@ export function createRouter(deps: RouteDeps) {
       target = body.user_id;
     } else {
       const email = field.string(body, "email", { max: 320 });
+      // Only accounts of the current provider, whose emails it verified. Accounts left over from
+      // another provider (or from an old provider address) are not found by email.
       const { rows } = await pool.query<{ id: string }>(
-        // The same email can belong to several accounts (one per identity provider, or after the
-        // provider's address changed): pick the one that logged in most recently.
-        `SELECT id FROM users u
-         WHERE lower(email) = lower($1) AND kind = 'person'
-         ORDER BY (SELECT max(s.expires_at) FROM sessions s WHERE s.user_id = u.id) DESC NULLS LAST, u.created_at DESC
-         LIMIT 1`,
-        [email],
+        "SELECT id FROM users WHERE lower(email) = lower($1) AND kind = 'person' AND oidc_issuer = $2 LIMIT 2",
+        [email, login.issuer ?? null],
       );
       if (!rows[0]) throw new HttpError(404, "unknown_user", "no one with that email has logged in yet");
+      if (rows[1]) throw new HttpError(409, "ambiguous_email", "more than one account has that email");
       target = rows[0].id;
     }
     // Agents can be added only by the person who created them.
@@ -223,6 +221,7 @@ export function createRouter(deps: RouteDeps) {
        ON CONFLICT (document_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
       [documentId, target, role],
     );
+    await hub.membersChanged(documentId);
     sendJson(res, 200, { user_id: target, role });
   });
 
@@ -230,8 +229,10 @@ export function createRouter(deps: RouteDeps) {
     const me = await user();
     const [documentId, userId] = params as [string, string];
     await requireRole(documentId, me, (r) => r === "owner");
+    if (!isUuid(userId)) throw notFound();
     if (userId === me.id) throw badRequest("an owner cannot remove themselves");
     await pool.query("DELETE FROM document_members WHERE document_id = $1 AND user_id = $2", [documentId, userId]);
+    await hub.membersChanged(documentId);
     res.writeHead(204).end();
   });
 
@@ -506,7 +507,13 @@ export function createRouter(deps: RouteDeps) {
       if (!m) continue;
       pathMatched = true;
       if (r.method !== req.method) continue;
-      await r.handler({ req, res, url, params: m.slice(1).map(decodeURIComponent), user });
+      let params: string[];
+      try {
+        params = m.slice(1).map(decodeURIComponent);
+      } catch {
+        throw badRequest("malformed address");
+      }
+      await r.handler({ req, res, url, params, user });
       return true;
     }
     if (pathMatched) throw new HttpError(405, "method_not_allowed");

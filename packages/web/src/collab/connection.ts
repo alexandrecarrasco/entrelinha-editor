@@ -28,8 +28,11 @@ export interface ConnectionHandlers {
   presence(p: RemotePresence): void;
   left(clientId: string): void;
   threads(): void;
+  /** The owner changed this person's role while the document is open. */
+  role(role: string): void;
   status(status: ConnectionStatus): void;
-  error(message: string, fatal: boolean): void;
+  /** `refused`: the server did not store the steps last sent. */
+  error(message: string, fatal: boolean, refused: boolean): void;
 }
 
 export class CollabConnection {
@@ -118,8 +121,11 @@ export class CollabConnection {
         case "threads":
           this.handlers.threads();
           break;
+        case "role":
+          this.handlers.role(msg.role);
+          break;
         case "error":
-          this.handlers.error(msg.message, Boolean(msg.fatal));
+          this.handlers.error(msg.message, Boolean(msg.fatal), Boolean(msg.refused));
           if (msg.fatal) this.close();
           break;
       }

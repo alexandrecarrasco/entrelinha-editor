@@ -188,6 +188,12 @@ a client whose redirect URI is `<your address>/api/auth/callback`, then set
 `PUBLIC_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` on the `app`
 service and remove the `dex` service.
 
+- `PUBLIC_URL` must be the address people type: live connections from any other page are
+  refused.
+- Sharing by email finds people only through an email the provider marks as verified
+  (`email_verified`), among accounts of the current provider. If two accounts still share an
+  email, sharing asks for it to be resolved instead of guessing.
+
 ## Develop
 
 | Package | What it holds |

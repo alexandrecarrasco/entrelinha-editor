@@ -280,3 +280,12 @@ export function resolveSuggestions(
   for (const r of removeText.sort((a, b) => b.from - a.from)) tr.delete(r.from, r.to);
   return tr;
 }
+
+/** The title as it reads with pending suggestions rejected: inserted text left out. */
+export function documentTitle(doc: PMNode): string {
+  let title = "";
+  doc.firstChild?.descendants((node) => {
+    if (node.isText && !node.marks.some((m) => m.type.name === "insertion")) title += node.text;
+  });
+  return title;
+}

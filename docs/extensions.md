@@ -77,14 +77,18 @@ export const tablesEditor: EditorExtension = {
   extension: tables,
   plugins: (schema) => [tableEditing(), keymap({ Tab: goToNextCell(1) })],
   toolbar: (schema) => [
-    { key: "table", label: "▦", title: "Insert table", run: insertTable() },
-    { key: "row", label: "+row", title: "Add row below", run: addRowAfter, hideWhenUnavailable: true },
+    { key: "table", label: "Table", title: "Insert table", icon: TABLE_ICON, run: insertTable() },
+    { key: "row", label: "Add row below", title: "Add row below", run: addRowAfter, menu: "Table", hideWhenUnavailable: true },
   ],
 };
 ```
 
 - Plugins run before the core ones, so an extension's keys win where it applies.
 - A toolbar item with `hideWhenUnavailable` shows only where its command can run.
+- `icon` draws the button: SVG elements on a 24×24 grid, as `[tag, attributes]` pairs, the
+  format of [Lucide](https://lucide.dev) icons. Without one, the button shows `label`.
+- Items with the same `menu` go in one dropdown with that name (tables put their row and
+  column commands in a "Table" menu that appears inside a table).
 - CSS ships as a file in the package (`@entrelinha/ext-tables/tables.css`); the
   application imports it.
 
@@ -114,7 +118,7 @@ the list to shrink.
 | Cells written on one Markdown line | `writeOnOneLine`: escapes `\|`, turns line breaks into `<br>` |
 | Editor commands working with any schema | Commands look node and mark types up by name in the state's schema |
 | Cell selections | The click-then-type fix only acts on plain text selections |
-| Toolbar buttons | `ToolbarItem`, with buttons that appear only where they apply |
+| Toolbar buttons | `ToolbarItem`: icons, buttons that appear only where they apply, dropdown menus |
 | Server and editor agreeing | The extension list is sent on connect and compared |
 | Readable suggestion Markdown inside other marks | Review marks are ranked last |
 

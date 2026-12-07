@@ -157,7 +157,9 @@ test("newsroom", async ({ browser }) => {
     await a.keyboard.press("Tab");
   }
   // The cursor is in the third column, which she does not need.
-  await a.getByRole("button", { name: "Delete column" }).click();
+  await a.getByRole("button", { name: "Table options" }).click();
+  await pause(a, 900);
+  await a.getByRole("menuitem", { name: "Delete column" }).click();
   await pause(a, 2500);
 
   // --- Sharing -------------------------------------------------------------------------------

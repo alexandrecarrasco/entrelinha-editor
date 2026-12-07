@@ -8,7 +8,8 @@ import { DIRECT, duringReactWork, useCollabDocument } from "../collab/useCollabD
 import { HistoryPanel } from "../components/HistoryPanel.js";
 import { Margin, type PendingComment } from "../components/Margin.js";
 import { ShareDialog } from "../components/ShareDialog.js";
-import { Toolbar } from "../components/Toolbar.js";
+import { CommentOnlyToolbar, Toolbar } from "../components/Toolbar.js";
+import { MessageSquarePlus } from "lucide-react";
 import { EditableContext, nodeViewComponents } from "../editor/nodeViews.js";
 import { threadAtSelection, activeThreadKey, pendingCommentKey } from "../editor/plugins.js";
 import { navigate } from "../router.js";
@@ -136,9 +137,9 @@ export function DocumentPage({ documentId, me }: { documentId: string; me: Me })
 
           {editable && <Toolbar extra={canComment && <CommentButton onComment={setPending} />} />}
           {!editable && canComment && (
-            <div className="toolbar">
+            <CommentOnlyToolbar>
               <CommentButton onComment={setPending} />
-            </div>
+            </CommentOnlyToolbar>
           )}
           {doc.notice && <div className="notice">{doc.notice}</div>}
 
@@ -206,9 +207,10 @@ function CommentButton({ onComment }: { onComment: (range: PendingComment) => vo
       disabled={!state || state.selection.empty}
       onMouseDown={(e) => e.preventDefault()}
       onClick={start}
-      title="Comment on the selected text"
+      data-tip={state?.selection.empty ? "Select text to comment" : "Comment on the selection"}
     >
-      💬 Comment
+      <MessageSquarePlus size={18} strokeWidth={2} aria-hidden="true" />
+      <span>Comment</span>
     </button>
   );
 }

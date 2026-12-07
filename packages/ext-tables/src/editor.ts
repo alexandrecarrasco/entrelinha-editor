@@ -1,10 +1,12 @@
-import type { EditorExtension, ToolbarItem } from "@entrelinha/schema";
+import type { EditorExtension, ToolbarIcon, ToolbarItem } from "@entrelinha/schema";
 import { keymap } from "prosemirror-keymap";
 import type { Schema } from "prosemirror-model";
 import type { Command, EditorState } from "prosemirror-state";
 import {
   addColumnAfter,
+  addColumnBefore,
   addRowAfter,
+  addRowBefore,
   deleteColumn,
   deleteRow,
   deleteTable,
@@ -37,21 +39,77 @@ function canInsert(state: EditorState) {
   return false;
 }
 
+/*
+ * Icons on Lucide's 24×24 grid. "table" and "trash-2" are Lucide's (ISC licence,
+ * https://lucide.dev); the row and column ones are drawn in the same style.
+ */
+const ICONS = {
+  table: [
+    ["path", { d: "M12 3v18" }],
+    ["rect", { width: 18, height: 18, x: 3, y: 3, rx: 2 }],
+    ["path", { d: "M3 9h18" }],
+    ["path", { d: "M3 15h18" }],
+  ],
+  rowAbove: [
+    ["rect", { width: 18, height: 10, x: 3, y: 11, rx: 2 }],
+    ["path", { d: "M3 16h18" }],
+    ["path", { d: "M12 3v6" }],
+    ["path", { d: "M9 6h6" }],
+  ],
+  rowBelow: [
+    ["rect", { width: 18, height: 10, x: 3, y: 3, rx: 2 }],
+    ["path", { d: "M3 8h18" }],
+    ["path", { d: "M12 15v6" }],
+    ["path", { d: "M9 18h6" }],
+  ],
+  columnLeft: [
+    ["rect", { width: 10, height: 18, x: 11, y: 3, rx: 2 }],
+    ["path", { d: "M16 3v18" }],
+    ["path", { d: "M3 12h6" }],
+    ["path", { d: "M6 9v6" }],
+  ],
+  columnRight: [
+    ["rect", { width: 10, height: 18, x: 3, y: 3, rx: 2 }],
+    ["path", { d: "M8 3v18" }],
+    ["path", { d: "M15 12h6" }],
+    ["path", { d: "M18 9v6" }],
+  ],
+  deleteRow: [
+    ["rect", { width: 18, height: 8, x: 3, y: 8, rx: 2 }],
+    ["path", { d: "M9 12h6" }],
+  ],
+  deleteColumn: [
+    ["rect", { width: 8, height: 18, x: 8, y: 3, rx: 2 }],
+    ["path", { d: "M10 12h4" }],
+  ],
+  trash: [
+    ["path", { d: "M3 6h18" }],
+    ["path", { d: "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" }],
+    ["path", { d: "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" }],
+    ["line", { x1: 10, x2: 10, y1: 11, y2: 17 }],
+    ["line", { x1: 14, x2: 14, y1: 11, y2: 17 }],
+  ],
+} satisfies Record<string, ToolbarIcon>;
+
 function toolbar(): ToolbarItem[] {
-  const inTable = (run: Command, key: string, label: string, title: string): ToolbarItem => ({
+  const inTable = (run: Command, key: string, label: string, icon: ToolbarIcon): ToolbarItem => ({
     key,
     label,
-    title,
+    title: label,
+    icon,
     run,
+    menu: "Table",
     hideWhenUnavailable: true,
   });
   return [
-    { key: "table", label: "▦", title: "Insert table", run: insertTable() },
-    inTable(addRowAfter, "table-row-add", "+row", "Add row below"),
-    inTable(addColumnAfter, "table-column-add", "+col", "Add column to the right"),
-    inTable(deleteRow, "table-row-delete", "−row", "Delete row"),
-    inTable(deleteColumn, "table-column-delete", "−col", "Delete column"),
-    inTable(deleteTable, "table-delete", "✕table", "Delete table"),
+    { key: "table", label: "Table", title: "Insert table", icon: ICONS.table, run: insertTable() },
+    inTable(addRowBefore, "table-row-add-above", "Add row above", ICONS.rowAbove),
+    inTable(addRowAfter, "table-row-add", "Add row below", ICONS.rowBelow),
+    inTable(addColumnBefore, "table-column-add-left", "Add column to the left", ICONS.columnLeft),
+    inTable(addColumnAfter, "table-column-add", "Add column to the right", ICONS.columnRight),
+    inTable(deleteRow, "table-row-delete", "Delete row", ICONS.deleteRow),
+    inTable(deleteColumn, "table-column-delete", "Delete column", ICONS.deleteColumn),
+    inTable(deleteTable, "table-delete", "Delete table", ICONS.trash),
   ];
 }
 

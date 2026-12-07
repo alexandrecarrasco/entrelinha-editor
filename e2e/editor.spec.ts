@@ -76,10 +76,10 @@ test("writes a document with every block, and it comes back the same after reloa
     await page.keyboard.type(cell);
     await page.keyboard.press("Tab");
   }
-  await expect(page.getByRole("button", { name: "Add row below" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Table options" })).toBeVisible();
   await editor.locator("p", { hasText: /^end$/ }).click();
   await page.keyboard.press("End");
-  await expect(page.getByRole("button", { name: "Add row below" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Table options" })).toBeHidden();
   await page.locator('input[type="file"]').setInputFiles({ name: "red.png", mimeType: "image/png", buffer: PNG });
 
   await expect(editor.locator("h1.doc-title")).toHaveText("Every block");

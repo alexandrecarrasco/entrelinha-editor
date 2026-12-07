@@ -2,13 +2,24 @@ import type { Schema } from "prosemirror-model";
 import type { Command, EditorState, Plugin } from "prosemirror-state";
 import type { Extension } from "./kit.js";
 
+/**
+ * A toolbar icon: SVG elements on a 24×24 grid, drawn with 2px strokes and no fill, as
+ * `[tag, attributes]` pairs (the format Lucide icons use). Allowed tags: path, rect, line,
+ * circle, polyline.
+ */
+export type ToolbarIcon = ReadonlyArray<readonly [string, Readonly<Record<string, string | number>>]>;
+
 /** A button an extension adds to the editor's toolbar. */
 export interface ToolbarItem {
   key: string;
-  /** Short text or symbol shown on the button. */
+  /** Short text shown when there is no icon, and in menus. */
   label: string;
   /** Tooltip and accessible name. */
   title: string;
+  /** Drawn instead of `label` on the toolbar. */
+  icon?: ToolbarIcon;
+  /** Items with the same `menu` go together in one dropdown with that name. */
+  menu?: string;
   run: Command;
   /** Shown as pressed when true. */
   active?: (state: EditorState) => boolean;

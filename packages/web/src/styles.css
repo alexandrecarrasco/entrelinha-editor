@@ -1944,3 +1944,43 @@ button.primary.danger:hover:not(:disabled) {
 .toolbar:has(.context-menu-button) .comment-tool {
   padding: 0 7px;
 }
+
+/* --- a clean page sits in the middle ---
+   The workspace keeps a column for comment and suggestion cards. While there are none,
+   the page (and the bar over it) moves right by half that column so it is centred in the
+   window, as far as the window has room; the first card slides it back. */
+@media (min-width: 1001px) {
+  /* The pieces move, not their full-width rows: moving a row would widen the window. */
+  .paper,
+  .margin-column,
+  .toolbar {
+    transition: transform 220ms ease;
+  }
+
+  body:not(:has(.margin .card)) .paper,
+  body:not(:has(.margin .card)) .margin-column,
+  body:not(:has(.margin .card)) .toolbar {
+    transform: translateX(clamp(0px, calc((100vw - 69.5rem) / 2), 10.75rem));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .paper,
+  .margin-column,
+  .toolbar {
+    transition: none;
+  }
+}
+
+/* The comment button sits at the bar's right end: its tip hangs from its right edge, so a
+   long tip cannot reach past the window. */
+.toolbar .comment-tool[data-tip]::after {
+  left: auto;
+  right: 0;
+  transform: translate(0, -2px);
+}
+
+.toolbar .comment-tool[data-tip]:hover::after,
+.toolbar .comment-tool[data-tip]:focus-visible::after {
+  transform: translate(0, 0);
+}

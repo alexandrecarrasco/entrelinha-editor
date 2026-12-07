@@ -246,7 +246,7 @@ function CommentButton({ onComment, compact = false }: { onComment: (range: Pend
       disabled={!state || state.selection.empty}
       onMouseDown={(e) => e.preventDefault()}
       onClick={start}
-      aria-label={compact ? "Add comment" : undefined}
+      aria-label={compact ? "Add comment" : "Comment"}
       data-tip={compact ? undefined : state?.selection.empty ? "Select text to comment" : "Comment on the selection"}
     >
       <MessageSquarePlus size={compact ? 16 : 18} strokeWidth={2} aria-hidden="true" />

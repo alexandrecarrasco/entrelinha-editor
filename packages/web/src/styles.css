@@ -525,8 +525,11 @@ button.primary.danger:hover:not(:disabled) {
   position: sticky;
   top: 0;
   z-index: 5;
-  display: flex;
+  /* The same columns as the workspace below, so the bar sits exactly over the page. */
+  display: grid;
+  grid-template-columns: minmax(0, 46rem) 20rem;
   justify-content: center;
+  gap: 1.5rem;
   padding: 0.6rem 1rem 0.4rem;
   background: linear-gradient(var(--soft) 70%, transparent);
   pointer-events: none;
@@ -546,7 +549,7 @@ button.primary.danger:hover:not(:disabled) {
     0 1px 2px rgba(31, 35, 40, 0.06),
     0 4px 16px rgba(31, 35, 40, 0.06);
   flex-wrap: wrap;
-  justify-content: center;
+  justify-content: flex-start;
 }
 
 .tool-group {
@@ -555,9 +558,10 @@ button.primary.danger:hover:not(:disabled) {
   gap: 2px;
 }
 
+/* Pushes what follows (the comment button) to the right edge. */
 .toolbar-spacer {
-  width: 0.75rem;
-  flex: none;
+  flex: 1;
+  min-width: 0.75rem;
 }
 
 .tool {
@@ -567,9 +571,9 @@ button.primary.danger:hover:not(:disabled) {
   align-items: center;
   justify-content: center;
   gap: 0.35rem;
-  min-width: 32px;
+  min-width: 30px;
   height: 32px;
-  padding: 0 7px;
+  padding: 0 6px;
   border: none;
   border-radius: 8px;
   background: transparent;
@@ -619,7 +623,7 @@ button.primary.danger:hover:not(:disabled) {
 
 .block-type {
   justify-content: space-between;
-  min-width: 118px;
+  min-width: 104px;
   padding: 0 8px 0 10px;
   font-size: 0.875rem;
   font-weight: 500;
@@ -1534,6 +1538,7 @@ button.primary.danger:hover:not(:disabled) {
 
 @media (max-width: 1000px) {
   .workspace,
+  .toolbar-dock,
   .history {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1928,4 +1933,14 @@ button.primary.danger:hover:not(:disabled) {
 
 [data-theme="dark"] .dialog-backdrop {
   background: rgb(0 0 0 / 60%);
+}
+
+/* When a context menu (such as Table) joins the bar, the comment button drops its word so
+   the bar stays on one row. */
+.toolbar:has(.context-menu-button) .comment-tool span {
+  display: none;
+}
+
+.toolbar:has(.context-menu-button) .comment-tool {
+  padding: 0 7px;
 }

@@ -1,5 +1,5 @@
 {
-  "name": "@margin/e2e",
+  "name": "@entrelinha/e2e",
   "private": true,
   "type": "module",
   "scripts": {

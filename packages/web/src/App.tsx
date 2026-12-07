@@ -23,7 +23,7 @@ export function App() {
   if (session.status === "anonymous") {
     return (
       <main className="login">
-        <h1>margin</h1>
+        <h1>entrelinha</h1>
         <p>Collaborative documents with review at the centre.</p>
         <a className="button primary" href={loginUrl()}>
           Log in
@@ -44,7 +44,7 @@ export function App() {
             navigate("/");
           }}
         >
-          margin
+          entrelinha
         </a>
         <span className="spacer" />
         <span className="meta">{session.me.display_name}</span>

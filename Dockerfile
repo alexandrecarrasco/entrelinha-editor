@@ -13,7 +13,7 @@ RUN pnpm install --frozen-lockfile
 
 COPY packages packages
 RUN pnpm build \
- && pnpm --filter @margin/server deploy --prod --legacy /out
+ && pnpm --filter @entrelinha/server deploy --prod --legacy /out
 
 # --- runtime: the server with production dependencies and the built web app ---
 FROM node:26-bookworm-slim

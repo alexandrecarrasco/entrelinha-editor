@@ -40,7 +40,7 @@ describe("health", () => {
 
 describe("static files", () => {
   async function webBuild() {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "margin-web-"));
+    const dir = await mkdtemp(path.join(os.tmpdir(), "entrelinha-web-"));
     await mkdir(path.join(dir, "assets"));
     await writeFile(path.join(dir, "index.html"), "<h1>index</h1>");
     await writeFile(path.join(dir, "assets", "app.js"), "console.log(1)");

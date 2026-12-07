@@ -7,7 +7,7 @@ import {
   suggestSteps,
   toMarkdown,
   type Role,
-} from "@margin/schema";
+} from "@entrelinha/schema";
 import { createReadStream } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import type http from "node:http";

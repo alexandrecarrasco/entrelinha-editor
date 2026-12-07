@@ -2,9 +2,9 @@
  * End-to-end test against a running stack (docker compose up), through the public
  * HTTP and WebSocket API, with real logins through the identity provider.
  *
- *   E2E_URL=http://localhost:8080 DEV_NETWORK=host scripts/dev pnpm --filter @margin/server exec vitest run src/e2e.test.ts
+ *   E2E_URL=http://localhost:8080 DEV_NETWORK=host scripts/dev pnpm --filter @entrelinha/server exec vitest run src/e2e.test.ts
  */
-import { createEmptyDoc, findSuggestionRanges, listSuggestions, resolveSuggestions, schema } from "@margin/schema";
+import { createEmptyDoc, findSuggestionRanges, listSuggestions, resolveSuggestions, schema } from "@entrelinha/schema";
 import { collab, getVersion, receiveTransaction, sendableSteps } from "prosemirror-collab";
 import type { Node as PMNode } from "prosemirror-model";
 import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
@@ -180,7 +180,7 @@ function bodyStart(doc: PMNode) {
   return doc.firstChild!.nodeSize + 1;
 }
 
-describe.skipIf(!BASE)("margin end to end", () => {
+describe.skipIf(!BASE)("entrelinha end to end", () => {
   const alice = new Browser();
   const bob = new Browser();
   let aliceId: string;

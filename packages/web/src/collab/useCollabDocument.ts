@@ -1,5 +1,5 @@
 import { reactKeys } from "@handlewithcare/react-prosemirror";
-import { docFromJSON, newUuid, schema, suggestSteps } from "@margin/schema";
+import { docFromJSON, newUuid, schema, suggestSteps } from "@entrelinha/schema";
 import { collab, getVersion, receiveTransaction, sendableSteps } from "prosemirror-collab";
 import { history } from "prosemirror-history";
 import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
@@ -27,7 +27,7 @@ export function duringReactWork<T>(fn: () => T): T {
 }
 
 /** Transactions with this meta skip suggestion mode (accepting, rejecting, commenting). */
-export const DIRECT = "margin-direct";
+export const DIRECT = "entrelinha-direct";
 
 export interface CollabDocument {
   state: EditorState | null;
@@ -75,7 +75,7 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
 
   // Read-only handle for browser tests and debugging.
   useEffect(() => {
-    (window as unknown as { __margin?: unknown }).__margin = {
+    (window as unknown as { __entrelinha?: unknown }).__entrelinha = {
       selection: () => stateRef.current?.selection.toJSON(),
       doc: () => stateRef.current?.doc.toJSON(),
     };

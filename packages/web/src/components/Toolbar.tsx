@@ -1,5 +1,5 @@
 import { useEditorEventCallback, useEditorState } from "@handlewithcare/react-prosemirror";
-import { schema } from "@margin/schema";
+import { schema } from "@entrelinha/schema";
 import type { Command } from "prosemirror-state";
 import { useRef, type ReactNode } from "react";
 import { api } from "../api.js";

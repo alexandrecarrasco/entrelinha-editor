@@ -1,4 +1,4 @@
-import { schema } from "@margin/schema";
+import { schema } from "@entrelinha/schema";
 import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState } from "prosemirror-state";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import type { RemotePresence } from "../collab/connection.js";

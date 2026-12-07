@@ -238,7 +238,7 @@ export const schema = new Schema({
   },
 });
 
-export type MarginSchema = typeof schema;
+export type EntrelinhaSchema = typeof schema;
 export type { PMNode as Node };
 
 function SUGGESTION_ATTRS() {

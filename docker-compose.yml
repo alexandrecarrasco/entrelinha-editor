@@ -2,21 +2,21 @@
 # Open http://localhost:8080 and log in as alice@example.com or bob@example.com (password: password).
 #
 # To open it to your network, put these in a .env file next to this one:
-#   MARGIN_HOST=<this machine's address, as others type it>   (default localhost)
-#   MARGIN_BIND=<address to listen on, e.g. the same IP>       (default 127.0.0.1: this machine only)
-#   MARGIN_PORT=<port>                                         (default 8080)
+#   ENTRELINHA_HOST=<this machine's address, as others type it>   (default localhost)
+#   ENTRELINHA_BIND=<address to listen on, e.g. the same IP>       (default 127.0.0.1: this machine only)
+#   ENTRELINHA_PORT=<port>                                         (default 8080)
 
 services:
   db:
     image: postgres:19-alpine
     environment:
-      POSTGRES_USER: margin
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-margin}
-      POSTGRES_DB: margin
+      POSTGRES_USER: entrelinha
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-entrelinha}
+      POSTGRES_DB: entrelinha
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U margin -d margin"]
+      test: ["CMD-SHELL", "pg_isready -U entrelinha -d entrelinha"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -30,35 +30,35 @@ services:
       - source: dex
         target: /etc/dex/config.yaml
     ports:
-      - "${MARGIN_BIND:-127.0.0.1}:5556:5556"
+      - "${ENTRELINHA_BIND:-127.0.0.1}:5556:5556"
     restart: unless-stopped
 
   app:
     build: .
     environment:
-      DATABASE_URL: postgres://margin:${POSTGRES_PASSWORD:-margin}@db:5432/margin
-      PUBLIC_URL: http://${MARGIN_HOST:-localhost}:${MARGIN_PORT:-8080}
+      DATABASE_URL: postgres://entrelinha:${POSTGRES_PASSWORD:-entrelinha}@db:5432/entrelinha
+      PUBLIC_URL: http://${ENTRELINHA_HOST:-localhost}:${ENTRELINHA_PORT:-8080}
       ASSETS_DIR: /data/assets
-      OIDC_ISSUER: ${OIDC_ISSUER:-http://${MARGIN_HOST:-localhost}:5556/dex}
-      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-margin}
-      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-margin-local-secret}
-      # Browsers reach Dex on MARGIN_HOST:5556; inside the compose network it is dex:5556.
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://${ENTRELINHA_HOST:-localhost}:5556/dex}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-entrelinha}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-entrelinha-local-secret}
+      # Browsers reach Dex on ENTRELINHA_HOST:5556; inside the compose network it is dex:5556.
       OIDC_INTERNAL_URL: ${OIDC_INTERNAL_URL:-http://dex:5556/dex}
     volumes:
       - assets:/data/assets
     ports:
-      - "${MARGIN_BIND:-127.0.0.1}:${MARGIN_PORT:-8080}:3000"
+      - "${ENTRELINHA_BIND:-127.0.0.1}:${ENTRELINHA_PORT:-8080}:3000"
     depends_on:
       db:
         condition: service_healthy
     restart: unless-stopped
 
 configs:
-  # Local identity provider for trying margin out. Two test accounts, password "password".
+  # Local identity provider for trying entrelinha out. Two test accounts, password "password".
   # For real use, point OIDC_ISSUER at your own provider and drop the dex service.
   dex:
     content: |
-      issuer: http://${MARGIN_HOST:-localhost}:5556/dex
+      issuer: http://${ENTRELINHA_HOST:-localhost}:5556/dex
 
       storage:
         type: memory
@@ -70,11 +70,11 @@ configs:
         skipApprovalScreen: true
 
       staticClients:
-        - id: margin
-          name: margin
-          secret: margin-local-secret
+        - id: entrelinha
+          name: entrelinha
+          secret: entrelinha-local-secret
           redirectURIs:
-            - http://${MARGIN_HOST:-localhost}:${MARGIN_PORT:-8080}/api/auth/callback
+            - http://${ENTRELINHA_HOST:-localhost}:${ENTRELINHA_PORT:-8080}/api/auth/callback
 
       enablePasswordDB: true
       staticPasswords:

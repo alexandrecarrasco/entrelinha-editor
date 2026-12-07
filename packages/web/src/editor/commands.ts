@@ -1,4 +1,4 @@
-import { schema, type CalloutKind } from "@margin/schema";
+import { schema, type CalloutKind } from "@entrelinha/schema";
 import {
   baseKeymap,
   chainCommands,

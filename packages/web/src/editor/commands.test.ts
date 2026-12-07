@@ -1,4 +1,4 @@
-import { createEmptyDoc, schema } from "@margin/schema";
+import { createEmptyDoc, schema } from "@entrelinha/schema";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { describe, expect, it } from "vitest";
 import { insertHorizontalRule, leaveTitle, markActive, setHeading, setLink, wrapCallout } from "./commands.js";

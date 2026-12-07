@@ -5,7 +5,7 @@ import {
   useStopEvent,
   type NodeViewComponentProps,
 } from "@handlewithcare/react-prosemirror";
-import { assetUrl, CALLOUT_KINDS, type CalloutKind } from "@margin/schema";
+import { assetUrl, CALLOUT_KINDS, type CalloutKind } from "@entrelinha/schema";
 import { createContext, useContext, type ChangeEvent } from "react";
 
 /** Whether the person may change block settings (language, callout kind, captions). */

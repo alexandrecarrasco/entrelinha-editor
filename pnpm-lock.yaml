@@ -225,7 +225,7 @@ importers:
 
   packages/server:
     dependencies:
-      '@margin/schema':
+      '@entrelinha/schema':
         specifier: workspace:*
         version: link:../schema
       openid-client:
@@ -262,12 +262,12 @@ importers:
 
   packages/web:
     dependencies:
+      '@entrelinha/schema':
+        specifier: workspace:*
+        version: link:../schema
       '@handlewithcare/react-prosemirror':
         specifier: ^3.3.0
         version: 3.3.0(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.42.3)(react-dom@19.3.1(react@19.3.1))(react-reconciler@0.33.0(react@19.3.1))(react@19.3.1)
-      '@margin/schema':
-        specifier: workspace:*
-        version: link:../schema
       prosemirror-changeset:
         specifier: ^2.4.6
         version: 2.4.6

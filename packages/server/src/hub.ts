@@ -1,4 +1,4 @@
-import { canComment, isRole, type Role } from "@margin/schema";
+import { canComment, isRole, type Role } from "@entrelinha/schema";
 import type http from "node:http";
 import pg from "pg";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
@@ -215,7 +215,7 @@ export function createHub(pool: Pool, databaseUrl: string): { hub: Hub; authorit
         .catch(() => socket.end("HTTP/1.1 500 Internal Server Error\r\n\r\n"));
     },
     async threadsChanged(documentId) {
-      await pool.query("SELECT pg_notify('margin_events', $1)", [JSON.stringify({ kind: "threads", documentId })]);
+      await pool.query("SELECT pg_notify('entrelinha_events', $1)", [JSON.stringify({ kind: "threads", documentId })]);
     },
     async close() {
       for (const client of wss.clients) client.terminate();
@@ -226,13 +226,13 @@ export function createHub(pool: Pool, databaseUrl: string): { hub: Hub; authorit
   return { hub, authority };
 }
 
-interface MarginEvent {
+interface HubEvent {
   kind: "steps" | "threads";
   documentId: string;
 }
 
-/** A dedicated connection that LISTENs for margin_events and reconnects when dropped. */
-function listen(databaseUrl: string, onEvent: (event: MarginEvent) => void) {
+/** A dedicated connection that LISTENs for entrelinha_events and reconnects when dropped. */
+function listen(databaseUrl: string, onEvent: (event: HubEvent) => void) {
   let client: pg.Client | undefined;
   let closed = false;
   let retry: NodeJS.Timeout | undefined;
@@ -244,7 +244,7 @@ function listen(databaseUrl: string, onEvent: (event: MarginEvent) => void) {
     c.on("end", () => reconnect());
     c.on("notification", (n) => {
       try {
-        const event = JSON.parse(n.payload ?? "") as MarginEvent;
+        const event = JSON.parse(n.payload ?? "") as HubEvent;
         if (isUuid(event.documentId)) onEvent(event);
       } catch {
         // Ignore malformed notifications.
@@ -252,7 +252,7 @@ function listen(databaseUrl: string, onEvent: (event: MarginEvent) => void) {
     });
     try {
       await c.connect();
-      await c.query("LISTEN margin_events");
+      await c.query("LISTEN entrelinha_events");
       client = c;
     } catch {
       c.end().catch(() => {});

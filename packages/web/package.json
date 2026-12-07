@@ -1,5 +1,5 @@
 {
-  "name": "@margin/web",
+  "name": "@entrelinha/web",
   "version": "0.0.0",
   "private": true,
   "license": "MIT",
@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@handlewithcare/react-prosemirror": "^3.3.0",
-    "@margin/schema": "workspace:*",
+    "@entrelinha/schema": "workspace:*",
     "prosemirror-changeset": "^2.4.6",
     "prosemirror-collab": "^1.3.1",
     "prosemirror-commands": "^1.7.2",

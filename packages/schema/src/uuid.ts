@@ -1,6 +1,6 @@
 /**
  * A random v4 UUID. crypto.randomUUID exists only on secure pages (https or localhost),
- * and margin may be served over plain http on a local network; getRandomValues works everywhere.
+ * and entrelinha may be served over plain http on a local network; getRandomValues works everywhere.
  */
 export function newUuid(): string {
   const b = crypto.getRandomValues(new Uint8Array(16));

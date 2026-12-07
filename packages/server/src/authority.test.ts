@@ -1,4 +1,4 @@
-import { createEmptyDoc, schema } from "@margin/schema";
+import { createEmptyDoc, schema } from "@entrelinha/schema";
 import fc from "fast-check";
 import { collab, getVersion, receiveTransaction, sendableSteps } from "prosemirror-collab";
 import { EditorState, TextSelection } from "prosemirror-state";

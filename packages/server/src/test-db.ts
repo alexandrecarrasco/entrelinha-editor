@@ -10,7 +10,7 @@ export const databaseUrl = process.env.DATABASE_URL;
  */
 export async function createTestDatabase(): Promise<{ pool: Pool; url: string; drop: () => Promise<void> }> {
   if (!databaseUrl) throw new Error("DATABASE_URL is not set");
-  const name = `margin_test_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+  const name = `entrelinha_test_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
   const admin = new pg.Client({ connectionString: databaseUrl });
   await admin.connect();
   await admin.query(`CREATE DATABASE ${name}`);
@@ -42,7 +42,7 @@ export async function createUser(pool: Pool, name: string): Promise<string> {
 }
 
 export async function createDocument(pool: Pool, ownerId: string, title = "Test"): Promise<string> {
-  const { createEmptyDoc } = await import("@margin/schema");
+  const { createEmptyDoc } = await import("@entrelinha/schema");
   const { rows } = await pool.query<{ id: string }>(
     "INSERT INTO documents (title, created_by) VALUES ($1, $2) RETURNING id",
     [title, ownerId],

@@ -2,7 +2,7 @@
 # Runs a command with Node and pnpm inside a container, so the host needs only Docker.
 #   scripts/dev pnpm install
 #   scripts/dev pnpm test
-#   DEV_PORT=5173 scripts/dev pnpm --filter @margin/web dev --host
+#   DEV_PORT=5173 scripts/dev pnpm --filter @entrelinha/web dev --host
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NODE_IMAGE=node:26-bookworm-slim

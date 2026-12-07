@@ -12,8 +12,8 @@ export interface User {
   email: string | null;
 }
 
-const SESSION_COOKIE = "margin_session";
-const LOGIN_COOKIE = "margin_login";
+const SESSION_COOKIE = "entrelinha_session";
+const LOGIN_COOKIE = "entrelinha_login";
 const SESSION_DAYS = 30;
 
 export function hashToken(token: string): string {

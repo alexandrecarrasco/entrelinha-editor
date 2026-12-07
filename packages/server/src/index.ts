@@ -19,7 +19,7 @@ const api = createRouter({ pool, authority, hub, login, assetsDir: config.assets
 const server = createApp({ db: pool, staticDir: config.staticDir, api, upgrade: hub.handleUpgrade });
 
 server.listen(config.port, () => {
-  console.log(`margin server listening on port ${config.port}`);
+  console.log(`entrelinha server listening on port ${config.port}`);
 });
 
 let stopping = false;

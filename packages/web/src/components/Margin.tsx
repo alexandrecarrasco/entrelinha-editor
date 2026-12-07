@@ -1,5 +1,5 @@
 import { useEditorEffect, useEditorEventCallback, useEditorState } from "@handlewithcare/react-prosemirror";
-import { listSuggestions, newUuid, resolveSuggestions, schema } from "@margin/schema";
+import { listSuggestions, newUuid, resolveSuggestions, schema } from "@entrelinha/schema";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, type Thread } from "../api.js";
 import { DIRECT } from "../collab/useCollabDocument.js";

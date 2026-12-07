@@ -1,5 +1,5 @@
 import { ProseMirror, ProseMirrorDoc, useEditorEventCallback, useEditorState } from "@handlewithcare/react-prosemirror";
-import { canEdit, findSuggestionRanges, resolveSuggestions } from "@margin/schema";
+import { canEdit, findSuggestionRanges, resolveSuggestions } from "@entrelinha/schema";
 import { getVersion } from "prosemirror-collab";
 import { DOMSerializer } from "prosemirror-model";
 import { useCallback, useEffect, useMemo, useState } from "react";

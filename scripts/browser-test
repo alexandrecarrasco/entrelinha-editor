@@ -5,8 +5,8 @@ set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # Same address as docker compose: from .env if there is one.
 if [ -z "$E2E_URL" ] && [ -f "$ROOT/.env" ]; then
-  host=$(sed -n 's/^MARGIN_HOST=//p' "$ROOT/.env")
-  port=$(sed -n 's/^MARGIN_PORT=//p' "$ROOT/.env")
+  host=$(sed -n 's/^ENTRELINHA_HOST=//p' "$ROOT/.env")
+  port=$(sed -n 's/^ENTRELINHA_PORT=//p' "$ROOT/.env")
   E2E_URL="http://${host:-localhost}:${port:-8080}"
 fi
 exec docker run --rm --network host --ipc host \

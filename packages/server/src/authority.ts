@@ -1,4 +1,4 @@
-import { checkDocument, checkStepsAllowed, docFromJSON, schema, type Role } from "@margin/schema";
+import { checkDocument, checkStepsAllowed, docFromJSON, schema, type Role } from "@entrelinha/schema";
 import type { Node as PMNode } from "prosemirror-model";
 import { Step } from "prosemirror-transform";
 import { isUniqueViolation, transaction, type Pool } from "./db.js";
@@ -182,7 +182,7 @@ export class Authority {
           doc.firstChild?.textContent ?? "",
         ]);
         if (this.options.notify) {
-          await client.query("SELECT pg_notify('margin_events', $1)", [
+          await client.query("SELECT pg_notify('entrelinha_events', $1)", [
             JSON.stringify({ kind: "steps", documentId: loaded.id, version: newVersion }),
           ]);
         }

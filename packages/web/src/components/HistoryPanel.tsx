@@ -1,4 +1,4 @@
-import { docFromJSON, schema } from "@margin/schema";
+import { docFromJSON, schema } from "@entrelinha/schema";
 import { ChangeSet } from "prosemirror-changeset";
 import type { Node as PMNode } from "prosemirror-model";
 import { EditorState } from "prosemirror-state";

@@ -1,4 +1,4 @@
-# margin
+# entrelinha
 
 Collaborative structured documents with review at the centre: real-time editing,
 comments, suggestions (including from AI agents) and version history, built on
@@ -25,10 +25,10 @@ Set these in a `.env` file next to `docker-compose.yml`:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `MARGIN_HOST` | `localhost` | The address people type in their browser; also used for the local login provider |
-| `MARGIN_BIND` | `127.0.0.1` | Address to listen on. `127.0.0.1` keeps it to this machine; this machine's network IP opens it to the network |
-| `MARGIN_PORT` | `8080` | Port for margin (the local login provider uses 5556) |
-| `POSTGRES_PASSWORD` | `margin` | Database password; set your own outside local testing |
+| `ENTRELINHA_HOST` | `localhost` | The address people type in their browser; also used for the local login provider |
+| `ENTRELINHA_BIND` | `127.0.0.1` | Address to listen on. `127.0.0.1` keeps it to this machine; this machine's network IP opens it to the network |
+| `ENTRELINHA_PORT` | `8080` | Port for entrelinha (the local login provider uses 5556) |
+| `POSTGRES_PASSWORD` | `entrelinha` | Database password; set your own outside local testing |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | local Dex | Identity provider |
 | `OIDC_INTERNAL_URL` | `http://dex:5556/dex` | Where the server reaches the provider, if not at the issuer URL |
 
@@ -37,16 +37,16 @@ Set these in a `.env` file next to `docker-compose.yml`:
 For example, for a machine at `192.168.1.20`, put this in `.env`:
 
 ```sh
-MARGIN_HOST=192.168.1.20
-MARGIN_BIND=192.168.1.20
-MARGIN_PORT=8080
+ENTRELINHA_HOST=192.168.1.20
+ENTRELINHA_BIND=192.168.1.20
+ENTRELINHA_PORT=8080
 ```
 
 Then `docker compose up -d`, and others on the network open `http://192.168.1.20:8080`.
 The test accounts have the password `password`, so only do this on a network you trust.
 If the machine's address changes, update `.env` and run `docker compose up -d` again.
 
-Accounts belong to a login provider *address*: after changing `MARGIN_HOST`, logging in
+Accounts belong to a login provider *address*: after changing `ENTRELINHA_HOST`, logging in
 creates new accounts, and documents made under the old address are not visible to them.
 
 ## What it does
@@ -88,7 +88,7 @@ some were missing).
 
 ## Identity
 
-margin speaks OpenID Connect (authorization code with PKCE) to any provider. Register
+entrelinha speaks OpenID Connect (authorization code with PKCE) to any provider. Register
 a client whose redirect URI is `<your address>/api/auth/callback`, then set
 `PUBLIC_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` on the `app`
 service and remove the `dex` service.
@@ -107,7 +107,7 @@ With Node 26 and pnpm 12 installed:
 ```sh
 pnpm install
 pnpm check                       # build, typecheck, unit tests
-pnpm --filter @margin/web dev    # editor on :5173, API proxied to :3000
+pnpm --filter @entrelinha/web dev    # editor on :5173, API proxied to :3000
 ```
 
 Without Node on the host, `scripts/dev` runs any command in a Node container:
@@ -122,8 +122,8 @@ scripts/dev pnpm check
 | What | Command |
 | --- | --- |
 | Unit tests | `scripts/dev pnpm test` |
-| Integration (real PostgreSQL; creates and drops its own databases) | `docker compose up -d db && DEV_NETWORK=margin_default DATABASE_URL=postgres://margin:margin@db:5432/margin scripts/dev pnpm test` |
-| Whole stack through the API, with real logins (`E2E_URL` is where margin is) | `docker compose up -d && E2E_URL=http://localhost:8080 DEV_NETWORK=host scripts/dev pnpm --filter @margin/server exec vitest run src/e2e.test.ts` |
+| Integration (real PostgreSQL; creates and drops its own databases) | `docker compose up -d db && DEV_NETWORK=entrelinha_default DATABASE_URL=postgres://entrelinha:entrelinha@db:5432/entrelinha scripts/dev pnpm test` |
+| Whole stack through the API, with real logins (`E2E_URL` is where entrelinha is) | `docker compose up -d && E2E_URL=http://localhost:8080 DEV_NETWORK=host scripts/dev pnpm --filter @entrelinha/server exec vitest run src/e2e.test.ts` |
 | Browser (reads the address from `.env`) | `docker compose up -d && scripts/browser-test` (screenshots in `e2e/screenshots`) |
 
 The suggestion mode and the authority have property tests: hundreds of random edit

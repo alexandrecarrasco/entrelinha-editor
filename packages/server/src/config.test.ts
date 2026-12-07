@@ -15,13 +15,13 @@ describe("readConfig", () => {
     const config = readConfig({
       DATABASE_URL: "postgres://x",
       OIDC_ISSUER: "http://localhost:5556/dex/",
-      OIDC_CLIENT_ID: "margin",
+      OIDC_CLIENT_ID: "entrelinha",
       OIDC_CLIENT_SECRET: "s",
       OIDC_INTERNAL_URL: "http://dex:5556/dex",
     });
     expect(config.oidc).toEqual({
       issuer: "http://localhost:5556/dex",
-      clientId: "margin",
+      clientId: "entrelinha",
       clientSecret: "s",
       internalUrl: "http://dex:5556/dex",
     });

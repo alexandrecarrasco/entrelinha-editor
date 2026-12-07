@@ -1,0 +1,112 @@
+import type { Node as PMNode } from "prosemirror-model";
+import { Transform } from "prosemirror-transform";
+import { newUuid } from "./uuid.js";
+import { suggestSteps, type SuggestionAuthor } from "./suggestions.js";
+
+/** A change described by text, the way a person or an AI agent would ask for it. */
+export interface TextEdit {
+  /** Text to find, within one paragraph (or other text block). */
+  find: string;
+  /** What to put instead; empty to delete. */
+  replace: string;
+}
+
+export interface EditsResult {
+  /** The suggestion steps, against the document given. */
+  transform: Transform;
+  /** One per edit that was found, in order. */
+  suggestionIds: string[];
+  /** The `find` texts that were not in the document, or could not be suggested there. */
+  notFound: string[];
+}
+
+const REVIEW_MARKS = new Set(["comment", "insertion", "deletion"]);
+
+/**
+ * Turns find/replace edits into suggestions signed by `author`. Each edit becomes one
+ * suggestion covering only the words that change ("words here" to "phrases here" marks
+ * "words" and "phrases"), keeping the formatting of the text it replaces.
+ */
+export function suggestEdits(doc: PMNode, edits: readonly TextEdit[], author: SuggestionAuthor): EditsResult {
+  const out = new Transform(doc);
+  const suggestionIds: string[] = [];
+  const notFound: string[] = [];
+  const newId = author.newId ?? newUuid;
+
+  for (const edit of edits) {
+    const range = findText(out.doc, edit.find);
+    if (!range) {
+      notFound.push(edit.find);
+      continue;
+    }
+    const { prefix, suffix } = commonEnds(edit.find, edit.replace);
+    const from = range.from + prefix;
+    const to = range.to - suffix;
+    const replacement = edit.replace.slice(prefix, edit.replace.length - suffix);
+    if (from === to && !replacement) continue;
+
+    const direct = new Transform(out.doc);
+    // The formatting of the text being replaced; for a pure insertion, of the text before it.
+    const $from = out.doc.resolve(from);
+    const around = from < to ? ($from.nodeAfter?.marks ?? $from.marks()) : $from.marks();
+    const marks = around.filter((m) => !REVIEW_MARKS.has(m.type.name));
+    if (replacement) direct.replaceWith(from, to, out.doc.type.schema.text(replacement, marks));
+    else direct.delete(from, to);
+
+    const id = newId();
+    const suggested = suggestSteps(out.doc, direct.steps, { ...author, newId: () => id });
+    if (!suggested) {
+      notFound.push(edit.find);
+      continue;
+    }
+    for (const step of suggested.transform.steps) out.step(step);
+    suggestionIds.push(id);
+  }
+  return { transform: out, suggestionIds, notFound };
+}
+
+/** Finds `needle` inside one textblock; text already suggested for deletion is skipped. */
+export function findText(doc: PMNode, needle: string): { from: number; to: number } | null {
+  let found: { from: number; to: number } | null = null;
+  doc.descendants((node, pos) => {
+    if (found) return false;
+    if (!node.isTextblock) return true;
+    let text = "";
+    const positions: number[] = [];
+    node.forEach((child, offset) => {
+      if (!child.isText || child.marks.some((m) => m.type.name === "deletion")) return;
+      for (let i = 0; i < child.text!.length; i++) {
+        text += child.text![i];
+        positions.push(pos + 1 + offset + i);
+      }
+    });
+    const index = text.indexOf(needle);
+    if (index >= 0) {
+      const from = positions[index]!;
+      const to = positions[index + needle.length - 1]! + 1;
+      // The match must be contiguous in the document (no deleted text inside it).
+      if (to - from === needle.length) found = { from, to };
+    }
+    return false;
+  });
+  return found;
+}
+
+/** Lengths of the start and end two strings share, without overlapping. */
+
+export function commonEnds(a: string, b: string) {
+  const max = Math.min(a.length, b.length);
+  let prefix = 0;
+  while (prefix < max && a[prefix] === b[prefix]) prefix++;
+  // Keep whole words together: back up to the start of the word the change is in.
+  while (prefix > 0 && /\w/.test(a[prefix - 1]!) && (/\w/.test(a[prefix] ?? "") || /\w/.test(b[prefix] ?? ""))) prefix--;
+  let suffix = 0;
+  while (suffix < max - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
+  while (
+    suffix > 0 &&
+    /\w/.test(a[a.length - suffix]!) &&
+    (/\w/.test(a[a.length - 1 - suffix] ?? "") || /\w/.test(b[b.length - 1 - suffix] ?? ""))
+  )
+    suffix--;
+  return { prefix, suffix };
+}

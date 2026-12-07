@@ -1,4 +1,4 @@
-import { canComment, isRole, type Role } from "@entrelinha/schema";
+import { canComment, isRole, type Kit, type Role } from "@entrelinha/schema";
 import type http from "node:http";
 import pg from "pg";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
@@ -45,11 +45,11 @@ export function userColor(userId: string) {
   return COLORS[Math.abs(h) % COLORS.length]!;
 }
 
-export function createHub(pool: Pool, databaseUrl: string): { hub: Hub; authority: Authority } {
+export function createHub(pool: Pool, databaseUrl: string, kit: Kit): { hub: Hub; authority: Authority } {
   const rooms = new Map<string, Set<Peer>>();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 5 * 1024 * 1024 });
 
-  const authority = new Authority(pool, {
+  const authority = new Authority(pool, kit, {
     notify: true,
     onCommitted(documentId, records) {
       broadcast(documentId, stepsMessage(records));
@@ -117,7 +117,9 @@ export function createHub(pool: Pool, databaseUrl: string): { hub: Hub; authorit
       send(peer, { type: "resume", version: since, role, presence });
       if (missed.length > 0) send(peer, stepsMessage(missed));
     } else {
-      send(peer, { type: "init", doc: doc.toJSON(), version, role, presence });
+      // The editor compares the extension list with its own: a mismatch means documents it
+      // cannot show, or edits the server will refuse.
+      send(peer, { type: "init", doc: doc.toJSON(), version, role, presence, extensions: kit.extensions });
     }
   }
 

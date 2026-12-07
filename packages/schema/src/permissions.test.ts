@@ -1,12 +1,12 @@
 import { Transform } from "prosemirror-transform";
 import { describe, expect, it } from "vitest";
-import { checkStepsAllowed, schema, suggestSteps } from "./index.js";
-import { docOf, insertText, posOf } from "./test-helpers.js";
+import { checkStepsAllowed, suggestSteps } from "./index.js";
+import { docOf, insertText, posOf, schema } from "./test-helpers.js";
 
 const doc = docOf("T", "hello");
 const at = posOf(doc, "hello");
 const typing = insertText(new Transform(doc), "x", at).steps;
-const commenting = new Transform(doc).addMark(at, at + 5, schema.marks.comment.create({ thread_id: "t" })).steps;
+const commenting = new Transform(doc).addMark(at, at + 5, schema.marks.comment!.create({ thread_id: "t" })).steps;
 
 describe("checkStepsAllowed", () => {
   it("refuses every change from a viewer", () => {

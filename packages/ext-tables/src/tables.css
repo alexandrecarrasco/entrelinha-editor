@@ -1,0 +1,37 @@
+/* Tables in the editor and in the history view. Uses the editor's own colour variables
+   when they exist, plain fallbacks otherwise. */
+.ProseMirror table {
+  border-collapse: collapse;
+  margin: 1em 0;
+  width: 100%;
+  table-layout: fixed;
+  overflow: hidden;
+}
+
+.ProseMirror td,
+.ProseMirror th {
+  border: 1px solid var(--border, #d0d4da);
+  padding: 0.35em 0.6em;
+  vertical-align: top;
+  position: relative;
+}
+
+.ProseMirror th {
+  background: var(--subtle, #f3f5f8);
+  font-weight: 600;
+  text-align: left;
+}
+
+.ProseMirror td p,
+.ProseMirror th p {
+  margin: 0;
+}
+
+/* Cells picked with a drag or shift-click. */
+.ProseMirror .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(70, 120, 230, 0.15);
+  pointer-events: none;
+}

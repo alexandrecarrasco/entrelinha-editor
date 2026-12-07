@@ -7,6 +7,8 @@ export interface Config {
   staticDir: string | undefined;
   /** Folder where uploaded images are kept. */
   assetsDir: string;
+  /** Give each person a welcome document on their first login (WELCOME_DOCUMENT=true). */
+  welcomeDocument: boolean;
   oidc:
     | {
         issuer: string;
@@ -48,6 +50,7 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
     publicUrl,
     staticDir: env.STATIC_DIR || undefined,
     assetsDir: env.ASSETS_DIR || "./data/assets",
+    welcomeDocument: /^(1|true|yes)$/i.test(env.WELCOME_DOCUMENT ?? ""),
     oidc,
   };
 }

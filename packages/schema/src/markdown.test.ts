@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { docFromJSON, toMarkdown } from "./index.js";
-import { everyBlockJSON } from "./test-helpers.js";
+import { toMarkdown } from "./index.js";
+import { docFromJSON, everyBlockJSON } from "./test-helpers.js";
 
 describe("toMarkdown", () => {
   it("exports every block", () => {

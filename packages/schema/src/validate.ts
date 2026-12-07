@@ -1,11 +1,7 @@
 import type { Node as PMNode } from "prosemirror-model";
 
-/**
- * Checks a document against the schema and the rules a content expression cannot state.
- * Throws a RangeError naming the first problem found.
- */
-export function checkDocument(doc: PMNode): void {
-  doc.check();
+/** The core rules a content expression cannot state: no callout anywhere inside a callout. */
+export function checkCoreRules(doc: PMNode): void {
   doc.descendants((node, pos) => {
     if (node.type.name === "callout") {
       node.descendants((inner) => {
@@ -18,13 +14,4 @@ export function checkDocument(doc: PMNode): void {
     }
     return true;
   });
-}
-
-export function isValidDocument(doc: PMNode): boolean {
-  try {
-    checkDocument(doc);
-    return true;
-  } catch {
-    return false;
-  }
 }

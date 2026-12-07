@@ -1,4 +1,4 @@
-import { checkDocument, checkStepsAllowed, docFromJSON, schema, type Role } from "@entrelinha/schema";
+import { checkDocument, checkStepsAllowed, type Kit, type Role } from "@entrelinha/schema";
 import type { Node as PMNode } from "prosemirror-model";
 import { Step } from "prosemirror-transform";
 import { isUniqueViolation, transaction, type Pool } from "./db.js";
@@ -44,7 +44,7 @@ export interface AuthorityOptions {
  *
  * Steps for one document are handled one batch at a time (a per-document queue). A batch is
  * accepted only if it was made against the current version, every step applies under the
- * shared schema, and the user's role allows it. Accepted steps are written to the database
+ * installation's kit (the same one the editor uses), and the user's role allows it. Accepted steps are written to the database
  * before anyone is told; the (document_id, version) primary key is the last line of defence
  * if another server instance got there first.
  */
@@ -55,6 +55,8 @@ export class Authority {
 
   constructor(
     private readonly pool: Pool,
+    /** The document model: core plus this installation's extensions. */
+    readonly kit: Kit,
     private readonly options: AuthorityOptions = {},
   ) {
     this.snapshotEvery = options.snapshotEvery ?? 50;
@@ -84,7 +86,7 @@ export class Authority {
       }
       let steps: Step[];
       try {
-        steps = stepsJSON.map((json) => Step.fromJSON(schema, json));
+        steps = stepsJSON.map((json) => Step.fromJSON(this.kit.schema, json));
       } catch (error) {
         return { ok: false, reason: "invalid", message: `unreadable step: ${(error as Error).message}` };
       }
@@ -123,7 +125,7 @@ export class Authority {
       [documentId, snap.version, version],
     );
     if (snap.version + rows.length !== version) throw new NotFoundError(`document ${documentId} has no version ${version}`);
-    return applyStored(docFromJSON(snap.doc), rows);
+    return applyStored(this.kit.docFromJSON(snap.doc), rows);
   }
 
   /** Picks up steps another instance committed (called on a database notification). */
@@ -247,7 +249,7 @@ export class Authority {
     const records = await this.stepsSince(documentId, snap.version);
     return {
       id: documentId,
-      doc: applyStored(docFromJSON(snap.doc), records),
+      doc: applyStored(this.kit.docFromJSON(snap.doc), records),
       version: snap.version + records.length,
       snapshotVersion: snap.version,
     };
@@ -268,7 +270,7 @@ export class Authority {
 
 function applyStored(doc: PMNode, records: Array<{ step: unknown }>): PMNode {
   for (const record of records) {
-    const result = Step.fromJSON(schema, record.step).apply(doc);
+    const result = Step.fromJSON(doc.type.schema, record.step).apply(doc);
     if (!result.doc) throw new Error(`stored step no longer applies: ${result.failed}`);
     doc = result.doc;
   }

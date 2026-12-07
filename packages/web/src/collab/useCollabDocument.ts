@@ -1,5 +1,5 @@
 import { reactKeys } from "@handlewithcare/react-prosemirror";
-import { docFromJSON, newUuid, schema, suggestSteps } from "@entrelinha/schema";
+import { newUuid, suggestSteps } from "@entrelinha/schema";
 import { collab, getVersion, receiveTransaction, sendableSteps } from "prosemirror-collab";
 import { history } from "prosemirror-history";
 import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
@@ -7,6 +7,7 @@ import { ReplaceStep, Step } from "prosemirror-transform";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Role } from "../api.js";
+import { EDITOR_EXTENSIONS, kit } from "../extensions.js";
 import { editorInputRules, editorKeymap } from "../editor/commands.js";
 import { activeThreadPlugin, presenceKey, presencePlugin, selectionSyncPlugin } from "../editor/plugins.js";
 import { CollabConnection, type ConnectionStatus, type RemotePresence, type StepsMessage } from "./connection.js";
@@ -117,7 +118,7 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
       if (fresh.length === 0) return;
       const tr = receiveTransaction(
         current,
-        fresh.map((s) => Step.fromJSON(schema, s.step)),
+        fresh.map((s) => Step.fromJSON(current.schema, s.step)),
         fresh.map((s) => s.client_id),
         { mapSelectionBackward: true },
       );
@@ -142,8 +143,16 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
       documentId,
       clientId,
       {
-        init(json, version, newRole, list) {
-          const doc = docFromJSON(json);
+        init(json, version, newRole, list, serverExtensions) {
+          if (serverExtensions.join() !== kit.extensions.join()) {
+            setError(
+              `This editor and the server use different extensions (editor: ${kit.extensions.join(", ") || "none"}; ` +
+                `server: ${serverExtensions.join(", ") || "none"}). Reload the page; if it persists, the installation is misconfigured.`,
+            );
+            conn.close();
+            return;
+          }
+          const doc = kit.docFromJSON(json);
           const created = EditorState.create({
             doc,
             plugins: [
@@ -151,8 +160,9 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
               selectionSyncPlugin(),
               collab({ version, clientID: clientId }),
               history(),
-              ...editorKeymap(),
-              editorInputRules(),
+              ...EDITOR_EXTENSIONS.flatMap((e) => e.plugins?.(kit.schema) ?? []),
+              ...editorKeymap(kit.schema),
+              editorInputRules(kit.schema),
               presencePlugin(),
               activeThreadPlugin(),
             ],

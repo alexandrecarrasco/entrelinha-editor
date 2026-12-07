@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - e2e
+  - examples/*
 
 # react-prosemirror replaces parts of prosemirror-view and is released against one exact
 # version. Keep every package on that version; upgrade both together.

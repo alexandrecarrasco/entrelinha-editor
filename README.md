@@ -14,8 +14,9 @@ Needs Docker with Compose.
 docker compose up
 ```
 
-Open <http://localhost:8080> and log in as `alice@example.com` or `bob@example.com`
-(password `password`). These accounts live in [Dex](https://dexidp.io), a local
+Open <http://localhost:8080> and log in as `alice@example.com`, `bob@example.com` or
+`carol@example.com` (password `password`). Each person's first login creates a welcome
+document with a suggestion and a comment in it, to show what entrelinha does. These accounts live in [Dex](https://dexidp.io), a local
 OpenID Connect provider started by the compose file; see [Identity](#identity) to use
 your own.
 
@@ -28,6 +29,7 @@ Set these in a `.env` file next to `docker-compose.yml`:
 | `ENTRELINHA_HOST` | `localhost` | The address people type in their browser; also used for the local login provider |
 | `ENTRELINHA_BIND` | `127.0.0.1` | Address to listen on. `127.0.0.1` keeps it to this machine; this machine's network IP opens it to the network |
 | `ENTRELINHA_PORT` | `8080` | Port for entrelinha (the local login provider uses 5556) |
+| `WELCOME_DOCUMENT` | `true` | Give each person a welcome document on first login |
 | `POSTGRES_PASSWORD` | `entrelinha` | Database password; set your own outside local testing |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | local Dex | Identity provider |
 | `OIDC_INTERNAL_URL` | `http://dex:5556/dex` | Where the server reaches the provider, if not at the issuer URL |
@@ -46,13 +48,16 @@ Then `docker compose up -d`, and others on the network open `http://192.168.1.20
 The test accounts have the password `password`, so only do this on a network you trust.
 If the machine's address changes, update `.env` and run `docker compose up -d` again.
 
+After changing the test accounts in `docker-compose.yml`, run
+`docker compose up -d --force-recreate dex`: Compose does not notice that change by itself.
+
 Accounts belong to a login provider *address*: after changing `ENTRELINHA_HOST`, logging in
 creates new accounts, and documents made under the old address are not visible to them.
 
 ## What it does
 
 - **Structured documents.** One title, then paragraphs, headings, lists, quotes, code
-  blocks, callouts, images and rules. The schema decides what can go where, and the
+  blocks, callouts, images, rules and tables. The schema decides what can go where, and the
   server checks every change against the same schema the editor uses.
 - **Real-time editing.** Changes travel as ProseMirror steps over a WebSocket. The
   server orders them, checks them and stores them before anyone else sees them; the
@@ -86,6 +91,13 @@ Each edit becomes one suggestion covering only the words that change. The reply 
 the suggestion ids and any `find` text that was not in the document (status 207 when
 some were missing).
 
+## Build on it
+
+The document model, suggestion mode and tables are packages you can use without the rest,
+and new blocks and marks are added as extensions. See [Building on entrelinha](docs/extensions.md)
+and [`examples/agent-review`](examples/agent-review), which reviews a document with an
+agent using only the packages. Experimental: these APIs will change.
+
 ## Identity
 
 entrelinha speaks OpenID Connect (authorization code with PKCE) to any provider. Register
@@ -97,10 +109,12 @@ service and remove the `dex` service.
 
 | Package | What it holds |
 | --- | --- |
-| `packages/schema` | Document schema, validation, suggestion mode, permissions, Markdown export. Used by both others, so the server validates exactly what the editor produces |
+| `packages/schema` | Document model (`createKit`), validation, suggestion mode, agent edits, permissions, Markdown export. The server and the editor build the same kit, so the server validates exactly what the editor produces |
+| `packages/ext-tables` | Tables, built as an extension |
 | `packages/server` | Node.js server: HTTP API, WebSocket authority, OIDC login, PostgreSQL |
 | `packages/web` | React + Vite editor on `@handlewithcare/react-prosemirror` |
 | `e2e` | Browser tests (Playwright) |
+| `examples/agent-review` | Using the packages on their own: an extension, an agent, a review |
 
 With Node 26 and pnpm 12 installed:
 

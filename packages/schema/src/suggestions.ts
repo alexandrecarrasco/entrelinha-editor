@@ -8,7 +8,6 @@ import {
   Transform,
   type Step,
 } from "prosemirror-transform";
-import { schema } from "./schema.js";
 
 /*
  * Suggestion mode.
@@ -87,7 +86,7 @@ export function suggestSteps(
         cursor = r;
       } else if (
         (step instanceof AddMarkStep || step instanceof RemoveMarkStep) &&
-        step.mark.type === schema.marks.comment
+        step.mark.type.name === "comment"
       ) {
         const from = map(step.from, 1);
         const to = map(step.to, -1);
@@ -138,7 +137,7 @@ function suggestReplace(
 
     if (mark.length > 0) {
       const del =
-        adjacentSuggestion(out.doc, from, to, "deletion", authorId) ?? suggestionMark("deletion", newId(), authorId, now());
+        adjacentSuggestion(out.doc, from, to, "deletion", authorId) ?? suggestionMark(out.doc, "deletion", newId(), authorId, now());
       suggestionId = del.attrs.suggestion_id as string;
       for (const [a, b] of mark) out.addMark(a, b, del);
     }
@@ -157,12 +156,12 @@ function suggestReplace(
   const ins =
     neighbour && (!suggestionId || neighbour.attrs.suggestion_id === suggestionId)
       ? neighbour
-      : suggestionMark("insertion", suggestionId ?? newId(), authorId, now());
+      : suggestionMark(out.doc, "insertion", suggestionId ?? newId(), authorId, now());
   const before = out.steps.length;
   out.replace(insertAt, insertAt, slice);
   const end = out.mapping.slice(before).map(insertAt, 1);
   // Text pasted from a pending deletion must not arrive already deleted.
-  out.removeMark(insertAt, end, schema.marks.deletion);
+  out.removeMark(insertAt, end, out.doc.type.schema.marks.deletion!);
   out.addMark(insertAt, end, ins);
   return end;
 }
@@ -192,8 +191,13 @@ function adjacentSuggestion(doc: PMNode, from: number, to: number, kind: Suggest
   return undefined;
 }
 
-function suggestionMark(kind: SuggestionKind, id: string, authorId: string, createdAt: string): Mark {
-  return schema.marks[kind].create({ suggestion_id: id, author_id: authorId, created_at: createdAt });
+function suggestionMark(doc: PMNode, kind: SuggestionKind, id: string, authorId: string, createdAt: string): Mark {
+  return doc.type.schema.marks[kind]!.create({ suggestion_id: id, author_id: authorId, created_at: createdAt });
+}
+
+/** True for the two halves of a suggestion: insertion and deletion marks. */
+export function isSuggestionMark(mark: Mark): boolean {
+  return mark.type.name === "insertion" || mark.type.name === "deletion";
 }
 
 export interface SuggestionRange {
@@ -209,7 +213,7 @@ export function findSuggestionRanges(doc: PMNode): SuggestionRange[] {
   doc.descendants((node, pos) => {
     if (!node.isInline) return true;
     for (const mark of node.marks) {
-      if (mark.type !== schema.marks.insertion && mark.type !== schema.marks.deletion) continue;
+      if (!isSuggestionMark(mark)) continue;
       const last = ranges[ranges.length - 1];
       if (last && last.to === pos && last.mark.eq(mark)) {
         last.to = pos + node.nodeSize;

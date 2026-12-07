@@ -1,4 +1,4 @@
-import { schema, type CalloutKind } from "@entrelinha/schema";
+import type { CalloutKind } from "@entrelinha/schema";
 import {
   baseKeymap,
   chainCommands,
@@ -18,45 +18,57 @@ import {
   wrappingInputRule,
 } from "prosemirror-inputrules";
 import { keymap } from "prosemirror-keymap";
-import type { MarkType, NodeType } from "prosemirror-model";
+import type { MarkType, NodeType, Schema } from "prosemirror-model";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { NodeSelection, TextSelection, type Command, type EditorState, type Plugin } from "prosemirror-state";
 
-const { nodes, marks } = schema;
+/*
+ * Commands look node and mark types up by name in the state's own schema when they run.
+ * The schema comes from the installation's kit (core plus extensions), not from a global.
+ */
+const nodeType = (schema: Schema, name: string): NodeType => schema.nodes[name]!;
+const markType = (schema: Schema, name: string): MarkType => schema.marks[name]!;
 
-export const toggleStrong = toggleMark(marks.strong);
-export const toggleEm = toggleMark(marks.em);
-export const toggleCode = toggleMark(marks.code);
+/** A command made from node or mark types, built for the schema of the state it runs on. */
+function lazy(make: (schema: Schema) => Command): Command {
+  return (state, dispatch, view) => make(state.schema)(state, dispatch, view);
+}
+
+export const toggleStrong = lazy((s) => toggleMark(markType(s, "strong")));
+export const toggleEm = lazy((s) => toggleMark(markType(s, "em")));
+export const toggleCode = lazy((s) => toggleMark(markType(s, "code")));
 
 export function setHeading(level: 1 | 2 | 3): Command {
-  return setBlockType(nodes.heading, { level });
+  return lazy((s) => setBlockType(nodeType(s, "heading"), { level }));
 }
-export const setParagraph = setBlockType(nodes.paragraph);
-export const setCodeBlock = setBlockType(nodes.code_block);
-export const wrapBulletList = wrapInList(nodes.bullet_list);
-export const wrapOrderedList = wrapInList(nodes.ordered_list);
-export const wrapBlockquote = wrapIn(nodes.blockquote);
+export const setParagraph = lazy((s) => setBlockType(nodeType(s, "paragraph")));
+export const setCodeBlock = lazy((s) => setBlockType(nodeType(s, "code_block")));
+export const wrapBulletList = lazy((s) => wrapInList(nodeType(s, "bullet_list")));
+export const wrapOrderedList = lazy((s) => wrapInList(nodeType(s, "ordered_list")));
+export const wrapBlockquote = lazy((s) => wrapIn(nodeType(s, "blockquote")));
 
 export function wrapCallout(kind: CalloutKind = "info"): Command {
-  return wrapIn(nodes.callout, { kind });
+  return lazy((s) => wrapIn(nodeType(s, "callout"), { kind }));
 }
 
 export const insertHorizontalRule: Command = (state, dispatch) => {
-  if (!canInsert(state, nodes.horizontal_rule)) return false;
-  dispatch?.(state.tr.replaceSelectionWith(nodes.horizontal_rule.create()).scrollIntoView());
+  const rule = nodeType(state.schema, "horizontal_rule");
+  if (!canInsert(state, rule)) return false;
+  dispatch?.(state.tr.replaceSelectionWith(rule.create()).scrollIntoView());
   return true;
 };
 
 export function insertImage(assetId: string, alt = ""): Command {
   return (state, dispatch) => {
-    if (!canInsert(state, nodes.image)) return false;
-    dispatch?.(state.tr.replaceSelectionWith(nodes.image.create({ asset_id: assetId, alt })).scrollIntoView());
+    const image = nodeType(state.schema, "image");
+    if (!canInsert(state, image)) return false;
+    dispatch?.(state.tr.replaceSelectionWith(image.create({ asset_id: assetId, alt })).scrollIntoView());
     return true;
   };
 }
 
 const insertHardBreak: Command = chainCommands(exitCode, (state, dispatch) => {
-  dispatch?.(state.tr.replaceSelectionWith(nodes.hard_break.create()).scrollIntoView());
+  dispatch?.(state.tr.replaceSelectionWith(nodeType(state.schema, "hard_break").create()).scrollIntoView());
   return true;
 });
 
@@ -64,19 +76,20 @@ const insertHardBreak: Command = chainCommands(exitCode, (state, dispatch) => {
 export function setLink(href: string | null): Command {
   return (state, dispatch) => {
     const { from, to, empty } = state.selection;
+    const link = markType(state.schema, "link");
     if (href === null) {
-      if (!markActive(state, marks.link)) return false;
+      if (!markActive(state, "link")) return false;
       if (dispatch) {
         const $pos = state.doc.resolve(from);
-        const range = markRange($pos.parent, $pos.parentOffset, marks.link);
+        const range = markRange($pos.parent, $pos.parentOffset, link);
         const start = range ? $pos.start() + range.from : from;
         const end = range ? $pos.start() + range.to : to;
-        dispatch(state.tr.removeMark(start, end, marks.link));
+        dispatch(state.tr.removeMark(start, end, link));
       }
       return true;
     }
     if (empty) return false;
-    dispatch?.(state.tr.addMark(from, to, marks.link.create({ href })));
+    dispatch?.(state.tr.addMark(from, to, link.create({ href })));
     return true;
   };
 }
@@ -93,13 +106,17 @@ function markRange(parent: import("prosemirror-model").Node, offset: number, typ
   return spans.find((s) => s.from <= offset && offset <= s.to) ?? null;
 }
 
-export function markActive(state: EditorState, type: MarkType) {
+export function markActive(state: EditorState, name: string) {
+  const type = state.schema.marks[name];
+  if (!type) return false;
   const { from, $from, to, empty } = state.selection;
   if (empty) return Boolean(type.isInSet(state.storedMarks || $from.marks()));
   return state.doc.rangeHasMark(from, to, type);
 }
 
-export function blockActive(state: EditorState, type: NodeType, attrs?: Record<string, unknown>) {
+export function blockActive(state: EditorState, name: string, attrs?: Record<string, unknown>) {
+  const type = state.schema.nodes[name];
+  if (!type) return false;
   const { $from, to } = state.selection;
   if (state.selection instanceof NodeSelection) return state.selection.node.hasMarkup(type, attrs);
   return to <= $from.end() && $from.parent.hasMarkup(type, attrs);
@@ -117,12 +134,12 @@ function canInsert(state: EditorState, type: NodeType) {
 /** Enter at the end of the title moves to the first block, adding one only if needed. */
 export const leaveTitle: Command = (state, dispatch) => {
   const { $head, empty } = state.selection;
-  if (!empty || $head.parent.type !== nodes.title || $head.parentOffset !== $head.parent.content.size) return false;
+  if (!empty || $head.parent.type.name !== "title" || $head.parentOffset !== $head.parent.content.size) return false;
   const after = $head.after();
   const next = state.doc.nodeAt(after);
   if (dispatch) {
     const tr = state.tr;
-    if (!next?.isTextblock || next.content.size > 0) tr.insert(after, nodes.paragraph.create());
+    if (!next?.isTextblock || next.content.size > 0) tr.insert(after, nodeType(state.schema, "paragraph").create());
     dispatch(tr.setSelection(TextSelection.create(tr.doc, after + 1)).scrollIntoView());
   }
   return true;
@@ -130,7 +147,8 @@ export const leaveTitle: Command = (state, dispatch) => {
 
 export { undo, redo, lift };
 
-export function editorKeymap(extra: Record<string, Command> = {}): Plugin[] {
+export function editorKeymap(schema: Schema, extra: Record<string, Command> = {}): Plugin[] {
+  const listItem = nodeType(schema, "list_item");
   return [
     keymap({
       ...extra,
@@ -142,9 +160,9 @@ export function editorKeymap(extra: Record<string, Command> = {}): Plugin[] {
       "Mod-e": toggleCode,
       "Shift-Enter": insertHardBreak,
       "Mod-Enter": insertHardBreak,
-      Enter: chainCommands(leaveTitle, splitListItem(nodes.list_item)),
-      Tab: sinkListItem(nodes.list_item),
-      "Shift-Tab": liftListItem(nodes.list_item),
+      Enter: chainCommands(leaveTitle, splitListItem(listItem)),
+      Tab: sinkListItem(listItem),
+      "Shift-Tab": liftListItem(listItem),
       "Mod-Alt-0": setParagraph,
       "Mod-Alt-1": setHeading(1),
       "Mod-Alt-2": setHeading(2),
@@ -157,30 +175,31 @@ export function editorKeymap(extra: Record<string, Command> = {}): Plugin[] {
   ];
 }
 
-export function editorInputRules(): Plugin {
+export function editorInputRules(schema: Schema): Plugin {
+  const t = (name: string) => nodeType(schema, name);
   return inputRules({
     rules: [
       ellipsis,
       emDash,
-      textblockTypeInputRule(/^(#{1,3})\s$/, nodes.heading, (m) => ({ level: m[1]!.length })),
-      textblockTypeInputRule(/^```([\w-]*)\s$/, nodes.code_block, (m) => ({ language: m[1] ?? "" })),
-      wrappingInputRule(/^\s*([-+*])\s$/, nodes.bullet_list),
+      textblockTypeInputRule(/^(#{1,3})\s$/, t("heading"), (m) => ({ level: m[1]!.length })),
+      textblockTypeInputRule(/^```([\w-]*)\s$/, t("code_block"), (m) => ({ language: m[1] ?? "" })),
+      wrappingInputRule(/^\s*([-+*])\s$/, t("bullet_list")),
       wrappingInputRule(
         /^(\d+)\.\s$/,
-        nodes.ordered_list,
+        t("ordered_list"),
         (m) => ({ start: Number(m[1]) }),
         (m, node) => node.childCount + (node.attrs.start as number) === Number(m[1]),
       ),
-      wrappingInputRule(/^\s*>\s$/, nodes.blockquote),
-      wrappingInputRule(/^:::(info|warning|danger)?\s$/, nodes.callout, (m) => ({ kind: m[1] ?? "info" })),
+      wrappingInputRule(/^\s*>\s$/, t("blockquote")),
+      wrappingInputRule(/^:::(info|warning|danger)?\s$/, t("callout"), (m) => ({ kind: m[1] ?? "info" })),
       // "--" has already become "—" by the time the third hyphen arrives.
       new InputRule(/^(?:---|—-)$/, (state, _match, start, end) => {
         const $start = state.doc.resolve(start);
         // Only when the hyphens are the whole paragraph (the cursor is at its end).
-        if ($start.parent.type !== nodes.paragraph || $start.parent.content.size !== state.doc.resolve(end).parentOffset) return null;
+        if ($start.parent.type.name !== "paragraph" || $start.parent.content.size !== state.doc.resolve(end).parentOffset) return null;
         // Replace the whole paragraph with a rule and a fresh paragraph, cursor inside it.
         const from = $start.before();
-        const tr = state.tr.replaceWith(from, $start.after(), [nodes.horizontal_rule.create(), nodes.paragraph.create()]);
+        const tr = state.tr.replaceWith(from, $start.after(), [t("horizontal_rule").create(), t("paragraph").create()]);
         return tr.setSelection(TextSelection.create(tr.doc, from + 2));
       }),
     ],

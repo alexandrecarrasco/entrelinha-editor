@@ -69,6 +69,8 @@ export class OidcLogin {
   constructor(
     private readonly pool: Pool,
     private readonly config: Config,
+    /** Runs once, when someone logs in for the first time. A failure is logged, not shown. */
+    private readonly onFirstLogin?: (userId: string) => Promise<unknown>,
   ) {}
 
   get enabled() {
@@ -146,14 +148,17 @@ export class OidcLogin {
       (typeof claims.preferred_username === "string" && claims.preferred_username) ||
       email ||
       claims.sub;
-    const { rows } = await this.pool.query<{ id: string }>(
+    const { rows } = await this.pool.query<{ id: string; created: boolean }>(
       `INSERT INTO users (oidc_issuer, oidc_subject, email, display_name)
        VALUES ($1, $2, $3, $4)
        ON CONFLICT (oidc_issuer, oidc_subject)
        DO UPDATE SET email = EXCLUDED.email, display_name = EXCLUDED.display_name
-       RETURNING id`,
+       RETURNING id, (xmax = 0) AS created`,
       [claims.iss, claims.sub, email, name],
     );
+    if (rows[0]!.created && this.onFirstLogin) {
+      await this.onFirstLogin(rows[0]!.id).catch((error: unknown) => console.error("first-login setup failed:", error));
+    }
     const session = await createSession(this.pool, rows[0]!.id, this.secure);
     redirect(res, pending.returnTo, {
       "set-cookie": [session, cookie(LOGIN_COOKIE, "", { maxAge: 0, secure: this.secure, path: "/api/auth" })],

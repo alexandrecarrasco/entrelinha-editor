@@ -45,7 +45,7 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @entrelinha/schema build
+      - run: pnpm build
       - run: docker compose up -d --build --wait
       - run: pnpm --filter @entrelinha/server exec vitest run src/e2e.test.ts
         env:

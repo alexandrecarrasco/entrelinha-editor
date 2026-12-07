@@ -69,6 +69,17 @@ test("writes a document with every block, and it comes back the same after reloa
   await page.keyboard.press("Enter");
   await page.keyboard.type("---");
   await page.keyboard.type("end");
+  // A table, from the tables extension's toolbar button. Tab moves between cells.
+  await page.getByRole("button", { name: "Insert table" }).click();
+  await editor.locator("th p").first().click();
+  for (const cell of ["A", "B", "C", "a|b"]) {
+    await page.keyboard.type(cell);
+    await page.keyboard.press("Tab");
+  }
+  await expect(page.getByRole("button", { name: "Add row below" })).toBeVisible();
+  await editor.locator("p", { hasText: /^end$/ }).click();
+  await page.keyboard.press("End");
+  await expect(page.getByRole("button", { name: "Add row below" })).toBeHidden();
   await page.locator('input[type="file"]').setInputFiles({ name: "red.png", mimeType: "image/png", buffer: PNG });
 
   await expect(editor.locator("h1.doc-title")).toHaveText("Every block");
@@ -81,6 +92,7 @@ test("writes a document with every block, and it comes back the same after reloa
   await expect(editor.locator("pre code")).toHaveText("const x = 1;");
   await expect(editor.locator("hr")).toHaveCount(1);
   await expect(editor.locator("figure img")).toBeVisible();
+  await expect(editor.locator("th")).toHaveText(["A", "B", "C"]);
   await expect(page.locator(".status")).toHaveText("Saved");
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${SHOTS}/1-every-block.png`, fullPage: true });
@@ -97,6 +109,20 @@ test("writes a document with every block, and it comes back the same after reloa
   expect(markdown).toContain("**bold**");
   expect(markdown).toContain("> [!WARNING]");
   expect(markdown).toContain("```ts\nconst x = 1;\n```");
+  expect(markdown).toContain("| A | B | C |\n| --- | --- | --- |\n| a\\|b |  |  |");
+});
+
+test("a new person finds a welcome document with a suggestion and a comment", async ({ browser }) => {
+  const page = await loginAs(browser, "carol@example.com");
+  await page.getByRole("link", { name: "Welcome to entrelinha" }).first().click();
+  const editor = page.locator(".editor");
+  await expect(editor.locator("del")).toHaveText("hard");
+  await expect(editor.locator("ins")).toHaveText("easy");
+  await expect(editor.locator("table")).toContainText("carol@example.com");
+  await expect(page.locator(".card.suggestion")).toContainText("entrelinha guide");
+  await expect(page.locator(".card.thread")).toContainText("Comments stay attached");
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${SHOTS}/5-welcome.png`, fullPage: true });
 });
 
 test("two people edit, suggest, comment and see each other", async ({ browser }) => {

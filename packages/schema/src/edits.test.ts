@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import { commonEnds, suggestEdits } from "./edits.js";
+import { listSuggestions, resolveSuggestions } from "./suggestions.js";
+import { schema } from "./test-helpers.js";
+
+const narrowed = (a: string, b: string) => {
+  const { prefix, suffix } = commonEnds(a, b);
+  return [a.slice(prefix, a.length - suffix), b.slice(prefix, b.length - suffix)];
+};
+
+describe("commonEnds", () => {
+  it("narrows a replacement to the words that change", () => {
+    expect(narrowed("words here", "phrases here")).toEqual(["words", "phrases"]);
+    expect(narrowed("the cat sat", "the dog sat")).toEqual(["cat", "dog"]);
+    expect(narrowed("teh end", "the end")).toEqual(["teh", "the"]);
+  });
+
+  it("keeps whole words when they share letters", () => {
+    expect(narrowed("colour", "color")).toEqual(["colour", "color"]);
+    expect(narrowed("running fast", "runs fast")).toEqual(["running", "runs"]);
+  });
+
+  it("handles pure insertions and deletions", () => {
+    expect(narrowed("a b", "a new b")).toEqual(["", "new "]);
+    expect(narrowed("a old b", "a b")).toEqual(["old ", ""]);
+    expect(narrowed("same", "same")).toEqual(["", ""]);
+  });
+});
+
+describe("suggestEdits", () => {
+  // "We ship in **March**. Then rest."
+  const doc = schema.node("doc", null, [
+    schema.node("title", null, [schema.text("T")]),
+    schema.node("paragraph", null, [
+      schema.text("We ship in "),
+      schema.text("March", [schema.marks.strong!.create()]),
+      schema.text(". Then rest."),
+    ]),
+  ]);
+  let n = 0;
+  const result = suggestEdits(
+    doc,
+    [
+      { find: "in March", replace: "in April" },
+      { find: " Then rest.", replace: "" },
+      { find: "not there", replace: "x" },
+    ],
+    { authorId: "agent", newId: () => `s${++n}` },
+  );
+  const suggested = result.transform.doc;
+
+  it("makes one suggestion per edit found, covering only what changes", () => {
+    expect(result.suggestionIds).toEqual(["s1", "s2"]);
+    expect(result.notFound).toEqual(["not there"]);
+    expect(listSuggestions(suggested).map((s) => [s.authorId, s.deleted, s.inserted])).toEqual([
+      ["agent", "March", "April"],
+      ["agent", " Then rest.", ""],
+    ]);
+  });
+
+  it("keeps the formatting of the replaced text, and rejecting restores the original", () => {
+    const accepted = resolveSuggestions(suggested, "accept").doc;
+    expect(accepted.textContent).toBe("TWe ship in April.");
+    let april = false;
+    accepted.descendants((node) => {
+      if (node.text === "April") april = node.marks.some((m) => m.type.name === "strong");
+    });
+    expect(april).toBe(true);
+    expect(resolveSuggestions(suggested, "reject").doc.eq(doc)).toBe(true);
+  });
+});

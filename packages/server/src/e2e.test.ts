@@ -4,7 +4,13 @@
  *
  *   E2E_URL=http://localhost:8080 DEV_NETWORK=host scripts/dev pnpm --filter @entrelinha/server exec vitest run src/e2e.test.ts
  */
-import { createEmptyDoc, findSuggestionRanges, listSuggestions, resolveSuggestions, schema } from "@entrelinha/schema";
+import { createKit, findSuggestionRanges, listSuggestions, resolveSuggestions } from "@entrelinha/schema";
+import { EXTENSIONS } from "./extensions.js";
+
+// The same kit as the server under test.
+const kit = createKit(EXTENSIONS);
+const { schema } = kit;
+const createEmptyDoc = (title: string) => kit.createEmptyDoc(title);
 import { collab, getVersion, receiveTransaction, sendableSteps } from "prosemirror-collab";
 import type { Node as PMNode } from "prosemirror-model";
 import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
@@ -250,7 +256,7 @@ describe.skipIf(!BASE)("entrelinha end to end", () => {
 
     const threadId = crypto.randomUUID();
     await alice.api("POST", `/api/documents/${documentId}/threads`, { id: threadId, body: "Is this right?" }, 201);
-    a.apply(a.state.tr.addMark(start, start + 15, schema.marks.comment.create({ thread_id: threadId })));
+    a.apply(a.state.tr.addMark(start, start + 15, schema.marks.comment!.create({ thread_id: threadId })));
     await until(() => !a.pending && b.state.doc.eq(a.state.doc), "comment mark to arrive");
 
     // Bob types before and inside the commented text.
@@ -268,7 +274,7 @@ describe.skipIf(!BASE)("entrelinha end to end", () => {
     await until(() => {
       let found = false;
       a.state.doc.descendants((n) => {
-        if (n.marks.some((m) => m.type === schema.marks.comment)) found = true;
+        if (n.marks.some((m) => m.type.name === "comment")) found = true;
       });
       return !found;
     }, "the mark to be removed");

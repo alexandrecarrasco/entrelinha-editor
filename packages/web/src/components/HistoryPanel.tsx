@@ -1,4 +1,3 @@
-import { docFromJSON, schema } from "@entrelinha/schema";
 import { ChangeSet } from "prosemirror-changeset";
 import type { Node as PMNode } from "prosemirror-model";
 import { EditorState } from "prosemirror-state";
@@ -7,6 +6,7 @@ import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, type NamedVersion } from "../api.js";
 import { userColor } from "./colors.js";
+import { kit } from "../extensions.js";
 import { shortTime } from "./Margin.js";
 
 interface Props {
@@ -64,11 +64,11 @@ export function HistoryPanel(props: Props) {
       const res = await api<{ from: number; to: number; doc: unknown; steps: Array<{ step: unknown; user_id: string }> }>(
         `/api/documents/${props.documentId}/compare?from=${from}`,
       );
-      const before = docFromJSON(res.doc);
+      const before = kit.docFromJSON(res.doc);
       let after = before;
       const maps: StepMap[] = [];
       for (const s of res.steps) {
-        const step = Step.fromJSON(schema, s.step);
+        const step = Step.fromJSON(kit.schema, s.step);
         const result = step.apply(after);
         if (!result.doc) throw new Error("history could not be replayed");
         after = result.doc;

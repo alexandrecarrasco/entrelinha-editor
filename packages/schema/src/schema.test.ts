@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { checkDocument, createEmptyDoc, docFromJSON, isValidDocument, schema } from "./index.js";
-import { everyBlockJSON } from "./test-helpers.js";
+import { Fragment } from "prosemirror-model";
+import { BLOCK_GROUP, checkDocument, createKit, isValidDocument, toMarkdown, type Extension } from "./index.js";
+import { createEmptyDoc, docFromJSON, everyBlockJSON, schema } from "./test-helpers.js";
 
 describe("schema", () => {
   it("has the thirteen nodes and seven marks of the plan", () => {
@@ -114,5 +115,52 @@ describe("schema", () => {
     for (const name of Object.keys(schema.nodes)) {
       if (name !== "doc") expect(types).toContain(name);
     }
+  });
+});
+
+describe("createKit", () => {
+  const highlight: Extension = {
+    name: "highlight",
+    marks: { highlight: { parseDOM: [{ tag: "mark" }], toDOM: () => ["mark", 0] } },
+    markdown: { marks: { highlight: { open: "==", close: "==" } } },
+    validate(doc) {
+      doc.descendants((node) => {
+        if (node.marks.some((m) => m.type.name === "highlight") && node.text?.includes("secret")) {
+          throw new RangeError("secrets cannot be highlighted");
+        }
+      });
+    },
+  };
+
+  it("adds an extension's marks, Markdown and rules", () => {
+    const kit = createKit([highlight]);
+    expect(kit.extensions).toEqual(["highlight"]);
+    const doc = kit.docFromJSON({
+      type: "doc",
+      content: [
+        { type: "title", content: [{ type: "text", text: "T" }] },
+        { type: "paragraph", content: [{ type: "text", text: "look", marks: [{ type: "highlight" }] }] },
+      ],
+    });
+    expect(toMarkdown(doc)).toBe("# T\n\n==look==");
+    const secret = doc.type.schema.text("secret", [doc.type.schema.marks.highlight!.create()]);
+    const bad = doc.copy(doc.content.replaceChild(1, doc.child(1).copy(doc.child(1).content.append(Fragment.from(secret)))));
+    expect(() => checkDocument(bad)).toThrow("secrets");
+  });
+
+  it("refuses clashing names and nodes without a Markdown writer", () => {
+    expect(() => createKit([highlight, highlight])).toThrow("given twice");
+    expect(() => createKit([{ name: "x", marks: { strong: {} }, markdown: { marks: { strong: { open: "", close: "" } } } }])).toThrow(
+      "already exists",
+    );
+    expect(() => createKit([{ name: "x", nodes: { box: { group: BLOCK_GROUP, content: "text*" } } }])).toThrow("no Markdown writer");
+  });
+
+  it("keeps documents of one kit out of another", () => {
+    const plain = createKit();
+    const withHighlight = createKit([highlight]);
+    const json = { type: "doc", content: [{ type: "title" }, { type: "paragraph", content: [{ type: "text", text: "a", marks: [{ type: "highlight" }] }] }] };
+    expect(() => plain.docFromJSON(json)).toThrow();
+    expect(() => withHighlight.docFromJSON(json)).not.toThrow();
   });
 });

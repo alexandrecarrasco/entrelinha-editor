@@ -1,8 +1,8 @@
 import { useEditorEventCallback, useEditorState } from "@handlewithcare/react-prosemirror";
-import { schema } from "@entrelinha/schema";
 import type { Command } from "prosemirror-state";
 import { useRef, type ReactNode } from "react";
 import { api } from "../api.js";
+import { EDITOR_EXTENSIONS, kit } from "../extensions.js";
 import {
   blockActive,
   insertHorizontalRule,
@@ -57,9 +57,9 @@ function BlockTypeSelect() {
   });
   let current = "";
   if (state) {
-    if (blockActive(state, schema.nodes.paragraph)) current = "p";
-    else if (blockActive(state, schema.nodes.code_block)) current = "code";
-    for (const level of [1, 2, 3]) if (blockActive(state, schema.nodes.heading, { level })) current = `h${level}`;
+    if (blockActive(state, "paragraph")) current = "p";
+    else if (blockActive(state, "code_block")) current = "code";
+    for (const level of [1, 2, 3]) if (blockActive(state, "heading", { level })) current = `h${level}`;
   }
   return (
     <select className="tool-select" aria-label="Block type" value={current} onChange={(e) => run(e.target.value)}>
@@ -77,10 +77,10 @@ function BlockTypeSelect() {
 
 function LinkButton() {
   const state = useEditorState();
-  const active = state ? markActive(state, schema.marks.link) : false;
+  const active = state ? markActive(state, "link") : false;
   const run = useEditorEventCallback((view) => {
     if (!view) return;
-    if (markActive(view.state, schema.marks.link)) {
+    if (markActive(view.state, "link")) {
       setLink(null)(view.state, view.dispatch);
     } else {
       const href = prompt("Link address (https://…)");
@@ -150,9 +150,29 @@ function ImageButton() {
   );
 }
 
+/** The extensions' own buttons; those that only apply in places show up only there. */
+const EXTENSION_ITEMS = EDITOR_EXTENSIONS.flatMap((e) => e.toolbar?.(kit.schema) ?? []);
+
+function ExtensionButtons() {
+  const state = useEditorState();
+  if (EXTENSION_ITEMS.length === 0) return null;
+  return (
+    <>
+      <span className="sep" />
+      {EXTENSION_ITEMS.map((item) =>
+        item.hideWhenUnavailable && !(state && item.run(state)) ? null : (
+          <Button key={item.key} command={item.run} active={state ? (item.active?.(state) ?? false) : false} title={item.title}>
+            {item.label}
+          </Button>
+        ),
+      )}
+    </>
+  );
+}
+
 export function Toolbar({ extra }: { extra?: ReactNode }) {
   const state = useEditorState();
-  const is = (type: keyof typeof schema.marks) => (state ? markActive(state, schema.marks[type]!) : false);
+  const is = (name: string) => (state ? markActive(state, name) : false);
   return (
     <div className="toolbar" role="toolbar" aria-label="Formatting">
       <Button command={undo} title="Undo (Ctrl+Z)">↶</Button>
@@ -177,6 +197,7 @@ export function Toolbar({ extra }: { extra?: ReactNode }) {
       <Button command={wrapCallout("info")} title="Callout">ⓘ</Button>
       <Button command={insertHorizontalRule} title="Divider">―</Button>
       <ImageButton />
+      <ExtensionButtons />
       {extra}
     </div>
   );

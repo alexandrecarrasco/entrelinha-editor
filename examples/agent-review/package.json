@@ -1,0 +1,17 @@
+{
+  "name": "@entrelinha/example-agent-review",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Example: review a document with an agent, using only entrelinha's packages.",
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@entrelinha/ext-tables": "workspace:*",
+    "@entrelinha/schema": "workspace:*"
+  }
+}

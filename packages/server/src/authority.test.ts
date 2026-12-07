@@ -1,4 +1,8 @@
-import { createEmptyDoc, schema } from "@entrelinha/schema";
+import { createKit } from "@entrelinha/schema";
+
+const kit = createKit();
+const { schema } = kit;
+const createEmptyDoc = (title: string) => kit.createEmptyDoc(title);
 import fc from "fast-check";
 import { collab, getVersion, receiveTransaction, sendableSteps } from "prosemirror-collab";
 import { EditorState, TextSelection } from "prosemirror-state";
@@ -100,7 +104,7 @@ describe.skipIf(!databaseUrl)("Authority", () => {
         ),
         async (actions) => {
           const documentId = await createDocument(db.pool, owner);
-          const authority = new Authority(db.pool, { snapshotEvery: 7 });
+          const authority = new Authority(db.pool, kit, { snapshotEvery: 7 });
           const clients = [new Client("a"), new Client("b"), new Client("c")];
           for (const action of actions) {
             const c = clients[action.client]!;
@@ -116,7 +120,7 @@ describe.skipIf(!databaseUrl)("Authority", () => {
             expect(getVersion(c.state)).toBe(server.version);
           }
           // Restart: a fresh instance reads snapshots + steps and gets the same document.
-          const fresh = await new Authority(db.pool).current(documentId);
+          const fresh = await new Authority(db.pool, kit).current(documentId);
           expect(fresh.version).toBe(server.version);
           expect(fresh.doc.eq(server.doc)).toBe(true);
         },
@@ -127,7 +131,7 @@ describe.skipIf(!databaseUrl)("Authority", () => {
 
   it("rejects steps made against an old version", async () => {
     const documentId = await createDocument(db.pool, owner);
-    const authority = new Authority(db.pool);
+    const authority = new Authority(db.pool, kit);
     const a = new Client("a");
     const b = new Client("b");
     a.type("first", 0);
@@ -147,8 +151,8 @@ describe.skipIf(!databaseUrl)("Authority", () => {
 
   it("lets only one of two server instances win a version", async () => {
     const documentId = await createDocument(db.pool, owner);
-    const one = new Authority(db.pool);
-    const two = new Authority(db.pool);
+    const one = new Authority(db.pool, kit);
+    const two = new Authority(db.pool, kit);
     await one.current(documentId);
     await two.current(documentId);
     const a = new Client("a");
@@ -170,7 +174,7 @@ describe.skipIf(!databaseUrl)("Authority", () => {
 
   it("refuses invalid steps and steps the role does not allow", async () => {
     const documentId = await createDocument(db.pool, owner);
-    const authority = new Authority(db.pool);
+    const authority = new Authority(db.pool, kit);
     const c = new Client("c");
     c.type("hello", 0);
     const steps = sendableSteps(c.state)!.steps.map((s) => s.toJSON());
@@ -199,7 +203,7 @@ describe.skipIf(!databaseUrl)("Authority", () => {
 
   it("stamps each stored step with the user, and rebuilds any past version", async () => {
     const documentId = await createDocument(db.pool, owner);
-    const authority = new Authority(db.pool, { snapshotEvery: 2 });
+    const authority = new Authority(db.pool, kit, { snapshotEvery: 2 });
     const c = new Client("c");
     const docs = [c.state.doc];
     for (const word of ["one ", "two ", "three ", "four "]) {

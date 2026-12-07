@@ -11,6 +11,7 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
+    "@entrelinha/ext-tables": "workspace:*",
     "@entrelinha/schema": "workspace:*",
     "openid-client": "^6.9.1",
     "pg": "^8.23.1",

@@ -1,6 +1,6 @@
 import type { Mark, Node as PMNode } from "prosemirror-model";
+import { isSuggestionMark } from "./suggestions.js";
 import { AddMarkStep, RemoveMarkStep, ReplaceAroundStep, ReplaceStep, type Step } from "prosemirror-transform";
-import { schema } from "./schema.js";
 
 export const ROLES = ["owner", "editor", "commenter", "viewer"] as const;
 export type Role = (typeof ROLES)[number];
@@ -38,7 +38,7 @@ export function checkStepsAllowed(
     for (const step of steps) {
       const isCommentStep =
         (step instanceof AddMarkStep || step instanceof RemoveMarkStep) &&
-        step.mark.type === schema.marks.comment;
+        step.mark.type.name === "comment";
       if (!isCommentStep) return "commenters can only add or remove comments";
     }
     return null;
@@ -47,7 +47,7 @@ export function checkStepsAllowed(
   const existing = suggestionAuthors(doc);
   for (const step of steps) {
     for (const mark of marksAddedBy(step)) {
-      if (mark.type !== schema.marks.insertion && mark.type !== schema.marks.deletion) continue;
+      if (!isSuggestionMark(mark)) continue;
       const author = mark.attrs.author_id as string;
       if (author === user.id) continue;
       if (existing.get(mark.attrs.suggestion_id as string) === author) continue;
@@ -61,7 +61,7 @@ function suggestionAuthors(doc: PMNode) {
   const authors = new Map<string, string>();
   doc.descendants((node) => {
     for (const mark of node.marks) {
-      if (mark.type === schema.marks.insertion || mark.type === schema.marks.deletion) {
+      if (isSuggestionMark(mark)) {
         authors.set(mark.attrs.suggestion_id as string, mark.attrs.author_id as string);
       }
     }

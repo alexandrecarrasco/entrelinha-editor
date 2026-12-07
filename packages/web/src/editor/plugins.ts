@@ -1,4 +1,3 @@
-import { schema } from "@entrelinha/schema";
 import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState } from "prosemirror-state";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import type { RemotePresence } from "../collab/connection.js";
@@ -86,7 +85,7 @@ export function threadRanges(state: EditorState, threadId?: string) {
   state.doc.descendants((node, pos) => {
     if (!node.isInline) return true;
     for (const mark of node.marks) {
-      if (mark.type !== schema.marks.comment) continue;
+      if (mark.type.name !== "comment") continue;
       const id = mark.attrs.thread_id as string;
       if (threadId && id !== threadId) continue;
       const last = ranges.findLast((r) => r.threadId === id);
@@ -103,7 +102,7 @@ export function threadAtSelection(state: EditorState): string | null {
   const { $from } = state.selection;
   const marks = $from.marksAcross?.($from) ?? $from.marks();
   const all = [...marks, ...($from.nodeAfter?.marks ?? [])];
-  const mark = all.find((m) => m.type === schema.marks.comment);
+  const mark = all.find((m) => m.type.name === "comment");
   return mark ? (mark.attrs.thread_id as string) : null;
 }
 
@@ -125,7 +124,8 @@ export function selectionSyncPlugin() {
 
 function syncSelectionFromDOM(view: EditorView): boolean {
   const { state } = view;
-  if (state.selection instanceof NodeSelection || view.composing) return false;
+  // Only plain text selections: node and table-cell selections are not what the DOM shows.
+  if (!(state.selection instanceof TextSelection) || view.composing) return false;
   const sel = (view.root as Document).getSelection?.();
   if (!sel?.anchorNode || !sel.focusNode || !view.dom.contains(sel.anchorNode) || !view.dom.contains(sel.focusNode)) {
     return false;

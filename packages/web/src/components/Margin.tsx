@@ -1,5 +1,5 @@
 import { useEditorEffect, useEditorEventCallback, useEditorState } from "@handlewithcare/react-prosemirror";
-import { listSuggestions, newUuid, resolveSuggestions, schema } from "@entrelinha/schema";
+import { listSuggestions, newUuid, resolveSuggestions } from "@entrelinha/schema";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, type Thread } from "../api.js";
 import { DIRECT } from "../collab/useCollabDocument.js";
@@ -128,7 +128,7 @@ function NewComment(props: Props & { "data-key": string }) {
     const size = view.state.doc.content.size;
     const from = Math.min(range.from, size);
     const to = Math.min(range.to, size);
-    const tr = view.state.tr.addMark(from, to, schema.marks.comment.create({ thread_id: threadId })).setMeta(DIRECT, true);
+    const tr = view.state.tr.addMark(from, to, view.state.schema.marks.comment!.create({ thread_id: threadId })).setMeta(DIRECT, true);
     view.dispatch(tr);
   });
 

@@ -42,7 +42,8 @@ export async function createUser(pool: Pool, name: string): Promise<string> {
 }
 
 export async function createDocument(pool: Pool, ownerId: string, title = "Test"): Promise<string> {
-  const { createEmptyDoc } = await import("@entrelinha/schema");
+  const { createKit } = await import("@entrelinha/schema");
+  const createEmptyDoc = (t: string) => createKit().createEmptyDoc(t);
   const { rows } = await pool.query<{ id: string }>(
     "INSERT INTO documents (title, created_by) VALUES ($1, $2) RETURNING id",
     [title, ownerId],

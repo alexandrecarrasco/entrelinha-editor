@@ -1,12 +1,13 @@
 # syntax=docker/dockerfile:1
 
-# --- build: install everything, compile the three packages ---
+# --- build: install everything, compile the packages ---
 FROM node:26-bookworm-slim AS build
 RUN npm install -g pnpm@12.26.0
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/schema/package.json packages/schema/
+COPY packages/ext-tables/package.json packages/ext-tables/
 COPY packages/server/package.json packages/server/
 COPY packages/web/package.json packages/web/
 RUN pnpm install --frozen-lockfile

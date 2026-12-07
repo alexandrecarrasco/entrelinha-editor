@@ -1,6 +1,9 @@
-import { createEmptyDoc, schema } from "@entrelinha/schema";
+import { kit } from "../extensions.js";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { describe, expect, it } from "vitest";
+const { schema } = kit;
+const createEmptyDoc = (title: string) => kit.createEmptyDoc(title);
+
 import { insertHorizontalRule, leaveTitle, markActive, setHeading, setLink, wrapCallout } from "./commands.js";
 
 function stateAt(doc = createEmptyDoc("Title"), pos?: number) {
@@ -61,10 +64,10 @@ describe("setLink", () => {
 
   it("links the selection and removes the link again", () => {
     const linked = run(selectHere(), setLink("https://example.org")).state;
-    expect(markActive(linked, schema.marks.link)).toBe(true);
+    expect(markActive(linked, "link")).toBe(true);
     const cursorInLink = linked.apply(linked.tr.setSelection(TextSelection.create(linked.doc, 11)));
     const unlinked = run(cursorInLink, setLink(null)).state;
-    expect(unlinked.doc.rangeHasMark(3, 13, schema.marks.link)).toBe(false);
+    expect(unlinked.doc.rangeHasMark(3, 13, schema.marks.link!)).toBe(false);
   });
 
   it("refuses unsafe link targets", () => {

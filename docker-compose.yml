@@ -1,5 +1,5 @@
 # Starts the whole platform on one machine:  docker compose up
-# Open http://localhost:8080 and log in as alice@example.com or bob@example.com (password: password).
+# Open http://localhost:8080 and log in as alice@, bob@ or carol@example.com (password: password).
 #
 # To open it to your network, put these in a .env file next to this one:
 #   ENTRELINHA_HOST=<this machine's address, as others type it>   (default localhost)
@@ -39,6 +39,8 @@ services:
       DATABASE_URL: postgres://entrelinha:${POSTGRES_PASSWORD:-entrelinha}@db:5432/entrelinha
       PUBLIC_URL: http://${ENTRELINHA_HOST:-localhost}:${ENTRELINHA_PORT:-8080}
       ASSETS_DIR: /data/assets
+      # Each person's first login creates a document that shows what entrelinha does.
+      WELCOME_DOCUMENT: ${WELCOME_DOCUMENT:-true}
       OIDC_ISSUER: ${OIDC_ISSUER:-http://${ENTRELINHA_HOST:-localhost}:5556/dex}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-entrelinha}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-entrelinha-local-secret}
@@ -54,7 +56,7 @@ services:
     restart: unless-stopped
 
 configs:
-  # Local identity provider for trying entrelinha out. Two test accounts, password "password".
+  # Local identity provider for trying entrelinha out. Three test accounts, password "password".
   # For real use, point OIDC_ISSUER at your own provider and drop the dex service.
   dex:
     content: |
@@ -86,6 +88,10 @@ configs:
           hash: "$$2b$$10$$tUXG9qhum0e0U4MKS.0vAOvLotT0U54S31Dr.0GaJgZIGVIUd0X1a"
           username: Bob
           userID: 7d1c1f4e-6f4a-4a52-9a8b-6c1a1f0a0002
+        - email: carol@example.com
+          hash: "$$2b$$10$$tUXG9qhum0e0U4MKS.0vAOvLotT0U54S31Dr.0GaJgZIGVIUd0X1a"
+          username: Carol
+          userID: 7d1c1f4e-6f4a-4a52-9a8b-6c1a1f0a0003
 
 volumes:
   pgdata:

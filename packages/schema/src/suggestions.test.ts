@@ -7,11 +7,10 @@ import {
   findSuggestionRanges,
   listSuggestions,
   resolveSuggestions,
-  schema,
   suggestSteps,
   type SuggestionAuthor,
 } from "./index.js";
-import { counter, docOf, insertText, posOf } from "./test-helpers.js";
+import { counter, docOf, insertText, posOf, schema } from "./test-helpers.js";
 
 const fixedTime = () => "2026-12-06T00:00:00.000Z";
 const ana = (): SuggestionAuthor => ({ authorId: "ana", now: fixedTime, newId: counter("s") });
@@ -142,9 +141,9 @@ describe("suggestion mode", () => {
   it("refuses formatting changes but lets comments through", () => {
     const doc = docOf("T", "abc");
     const from = posOf(doc, "abc");
-    const bold = new Transform(doc).addMark(from, from + 3, schema.marks.strong.create());
+    const bold = new Transform(doc).addMark(from, from + 3, schema.marks.strong!.create());
     expect(suggestSteps(doc, bold.steps, ana())).toBeNull();
-    const comment = new Transform(doc).addMark(from, from + 3, schema.marks.comment.create({ thread_id: "t" }));
+    const comment = new Transform(doc).addMark(from, from + 3, schema.marks.comment!.create({ thread_id: "t" }));
     expect(suggestSteps(doc, comment.steps, ana())).not.toBeNull();
   });
 

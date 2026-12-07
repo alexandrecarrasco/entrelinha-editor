@@ -1,6 +1,12 @@
 import type { Node as PMNode } from "prosemirror-model";
 import type { Transform } from "prosemirror-transform";
-import { schema } from "./schema.js";
+import { createKit } from "./kit.js";
+
+/** The core kit, with no extensions. */
+export const kit = createKit();
+export const schema = kit.schema;
+export const docFromJSON = (json: unknown) => kit.docFromJSON(json);
+export const createEmptyDoc = (title?: string) => kit.createEmptyDoc(title);
 
 /** Builds a document from a title and paragraph texts. */
 export function docOf(title: string, ...paragraphs: string[]): PMNode {

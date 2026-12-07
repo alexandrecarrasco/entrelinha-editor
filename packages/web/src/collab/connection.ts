@@ -20,7 +20,7 @@ export type ConnectionStatus = "connecting" | "online" | "offline";
 
 export interface ConnectionHandlers {
   /** A full document (first join, or a resume that the server could not serve). */
-  init(doc: unknown, version: number, role: string, presence: RemotePresence[]): void;
+  init(doc: unknown, version: number, role: string, presence: RemotePresence[], extensions: string[]): void;
   /** The server will now send the steps after `version`. */
   resume(version: number, role: string, presence: RemotePresence[]): void;
   steps(message: StepsMessage): void;
@@ -97,7 +97,7 @@ export class CollabConnection {
       switch (msg.type) {
         case "init":
           this.handlers.status("online");
-          this.handlers.init(msg.doc, msg.version, msg.role, msg.presence);
+          this.handlers.init(msg.doc, msg.version, msg.role, msg.presence, Array.isArray(msg.extensions) ? msg.extensions : []);
           break;
         case "resume":
           this.handlers.status("online");

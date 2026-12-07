@@ -1,10 +1,8 @@
 import {
   canComment,
   canEdit,
-  createEmptyDoc,
   isRole,
-  schema,
-  suggestSteps,
+  suggestEdits,
   toMarkdown,
   type Role,
 } from "@entrelinha/schema";
@@ -53,10 +51,10 @@ type Handler = (ctx: Ctx) => Promise<void>;
 
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const MAX_IMAGE = 10 * 1024 * 1024;
-const REVIEW_MARKS = new Set(["comment", "insertion", "deletion"]);
 
 export function createRouter(deps: RouteDeps) {
   const { pool, authority, hub, login } = deps;
+  const { kit } = authority;
   const routes: Array<{ method: string; pattern: RegExp; handler: Handler }> = [];
   const route = (method: string, pattern: string, handler: Handler) =>
     routes.push({ method, pattern: new RegExp(`^${pattern.replace(/:id/g, "([^/]+)")}$`), handler });
@@ -126,7 +124,7 @@ export function createRouter(deps: RouteDeps) {
     if (me.kind !== "person") throw forbidden("agents cannot create documents");
     const body = await readJson(req);
     const title = field.optionalString(body, "title") ?? "";
-    const doc = createEmptyDoc(title.slice(0, 500));
+    const doc = kit.createEmptyDoc(title.slice(0, 500));
     const id = await transaction(pool, async (client) => {
       const { rows } = await client.query<{ id: string }>(
         "INSERT INTO documents (title, created_by) VALUES ($1, $2) RETURNING id",
@@ -309,7 +307,7 @@ export function createRouter(deps: RouteDeps) {
     const threadId = params[0]!;
     const documentId = await threadDocument(threadId);
     const role = await requireRole(documentId, me, canComment);
-    const mark = schema.marks.comment.create({ thread_id: threadId });
+    const mark = kit.schema.marks.comment!.create({ thread_id: threadId });
     checkSubmit(
       await authority.submitServer(documentId, { id: me.id, role }, (doc) => {
         const tr = new Transform(doc).removeMark(0, doc.content.size, mark);
@@ -352,33 +350,10 @@ export function createRouter(deps: RouteDeps) {
       // Suggestion marks are signed by the agent; the role check then only needs "may change
       // the document", which commenters may not do directly, hence editor rights here.
       await authority.submitServer(documentId, { id: me.id, role: role === "commenter" ? "editor" : role }, (doc) => {
-        const out = new Transform(doc);
-        for (const edit of parsed) {
-          const range = findText(out.doc, edit.find);
-          if (!range) {
-            missing.push(edit.find);
-            continue;
-          }
-          // Suggest only what changes: "words here" → "phrases here" marks "words" and "phrases".
-          const { prefix, suffix } = commonEnds(edit.find, edit.replace);
-          const from = range.from + prefix;
-          const to = range.to - suffix;
-          const replacement = edit.replace.slice(prefix, edit.replace.length - suffix);
-          if (from === to && !replacement) continue;
-          const direct = new Transform(out.doc);
-          const marks = out.doc.resolve(from).marks().filter((m) => !REVIEW_MARKS.has(m.type.name));
-          if (replacement) direct.replaceWith(from, to, schema.text(replacement, marks));
-          else direct.delete(from, to);
-          const id = crypto.randomUUID();
-          const suggested = suggestSteps(out.doc, direct.steps, { authorId: me.id, newId: () => id });
-          if (!suggested) {
-            missing.push(edit.find);
-            continue;
-          }
-          for (const step of suggested.transform.steps) out.step(step);
-          suggestionIds.push(id);
-        }
-        return out.steps as Step[];
+        const result = suggestEdits(doc, parsed, { authorId: me.id });
+        missing.push(...result.notFound);
+        suggestionIds.push(...result.suggestionIds);
+        return result.transform.steps as Step[];
       }),
     );
     sendJson(res, missing.length ? 207 : 201, { version, suggestion_ids: suggestionIds, not_found: missing });
@@ -537,51 +512,6 @@ export function createRouter(deps: RouteDeps) {
     if (pathMatched) throw new HttpError(405, "method_not_allowed");
     return false;
   };
-}
-
-/** Finds `needle` inside one textblock; text already suggested for deletion is skipped. */
-export function findText(doc: PMNode, needle: string): { from: number; to: number } | null {
-  let found: { from: number; to: number } | null = null;
-  doc.descendants((node, pos) => {
-    if (found) return false;
-    if (!node.isTextblock) return true;
-    let text = "";
-    const positions: number[] = [];
-    node.forEach((child, offset) => {
-      if (!child.isText || child.marks.some((m) => m.type === schema.marks.deletion)) return;
-      for (let i = 0; i < child.text!.length; i++) {
-        text += child.text![i];
-        positions.push(pos + 1 + offset + i);
-      }
-    });
-    const index = text.indexOf(needle);
-    if (index >= 0) {
-      const from = positions[index]!;
-      const to = positions[index + needle.length - 1]! + 1;
-      // The match must be contiguous in the document (no deleted text inside it).
-      if (to - from === needle.length) found = { from, to };
-    }
-    return false;
-  });
-  return found;
-}
-
-/** Lengths of the start and end two strings share, without overlapping. */
-export function commonEnds(a: string, b: string) {
-  const max = Math.min(a.length, b.length);
-  let prefix = 0;
-  while (prefix < max && a[prefix] === b[prefix]) prefix++;
-  // Keep whole words together: back up to the start of the word the change is in.
-  while (prefix > 0 && /\w/.test(a[prefix - 1]!) && (/\w/.test(a[prefix] ?? "") || /\w/.test(b[prefix] ?? ""))) prefix--;
-  let suffix = 0;
-  while (suffix < max - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
-  while (
-    suffix > 0 &&
-    /\w/.test(a[a.length - suffix]!) &&
-    (/\w/.test(a[a.length - 1 - suffix] ?? "") || /\w/.test(b[b.length - 1 - suffix] ?? ""))
-  )
-    suffix--;
-  return { prefix, suffix };
 }
 
 function fileName(doc: PMNode) {

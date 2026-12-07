@@ -177,6 +177,7 @@ test("newsroom", async ({ browser }) => {
   await a.getByPlaceholder("New agent name").fill("Fact-check desk");
   await a.getByRole("button", { name: "Create agent" }).click();
   const token = (await a.locator(".token code").textContent())!.trim();
+  await still(a, "still-share");
   await pause(a, 4000);
   await a.getByRole("button", { name: "Close" }).click();
   const documentId = a.url().split("/d/")[1]!;
@@ -286,5 +287,13 @@ test("newsroom", async ({ browser }) => {
   await alice.context.close();
   await bob.context.close();
   await a.video()!.saveAs(`${VIDEOS}/alice.webm`);
+  // Off camera: the welcome document every new person gets.
+  const welcome = await (await login(browser, "alice@example.com")).newPage();
+  await welcome.setViewportSize(SIZE);
+  await welcome.goto("/");
+  await welcome.getByRole("link", { name: "Welcome to entrelinha" }).click();
+  await welcome.locator(".card.suggestion").waitFor();
+  await welcome.waitForTimeout(500);
+  await welcome.screenshot({ path: `${VIDEOS}/still-welcome.png` });
   await b.video()!.saveAs(`${VIDEOS}/bob.webm`);
 });

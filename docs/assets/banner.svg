@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="title desc">
+  <title id="title">entrelinha</title>
+  <desc id="desc">Write together. Review everything. AI suggests, people decide. A document with a suggested change and a comment in the margin.</desc>
+  <style>
+    .bg-a { stop-color: #f8fafc; } .bg-b { stop-color: #eef2ff; }
+    .ink { fill: #0f172a; } .muted { fill: #475569; } .soft { fill: #94a3b8; }
+    .paper { fill: #ffffff; stroke: #e2e8f0; } .line { fill: #e2e8f0; }
+    .card { fill: #ffffff; stroke: #e2e8f0; } .shadow { fill: #0f172a; opacity: .06; }
+    .chip { fill: #eef2ff; } .chip-text { fill: #4338ca; }
+    @media (prefers-color-scheme: dark) {
+      .bg-a { stop-color: #0b1120; } .bg-b { stop-color: #1e1b4b; }
+      .ink { fill: #f8fafc; } .muted { fill: #cbd5e1; } .soft { fill: #64748b; }
+      .paper { fill: #111827; stroke: #334155; } .line { fill: #334155; }
+      .card { fill: #1f2937; stroke: #374151; } .shadow { fill: #000; opacity: .35; }
+      .chip { fill: #312e81; } .chip-text { fill: #c7d2fe; }
+    }
+    .serif { font-family: Georgia, "Iowan Old Style", "Times New Roman", serif; }
+    .sans { font-family: -apple-system, "Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif; }
+  </style>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" class="bg-a"/>
+      <stop offset="1" class="bg-b"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="360" rx="24" fill="url(#bg)"/>
+
+  <!-- Wordmark: the caret between the lines is the name. -->
+  <g transform="translate(72 0)">
+    <text x="0" y="150" class="ink serif" font-size="76" font-weight="700" letter-spacing="-1.5">entre<tspan fill="#16a34a">l</tspan>inha</text>
+    <rect x="0" y="172" width="64" height="5" rx="2.5" fill="#16a34a"/>
+    <text x="0" y="222" class="muted sans" font-size="25">Write together. Review everything.</text>
+    <text x="0" y="256" class="muted sans" font-size="25">AI suggests, people decide.</text>
+    <g transform="translate(0 286)">
+      <rect width="148" height="32" rx="16" class="chip"/>
+      <text x="74" y="21.5" text-anchor="middle" class="chip-text sans" font-size="14" font-weight="600">Open source · MIT</text>
+      <rect x="160" width="128" height="32" rx="16" class="chip"/>
+      <text x="224" y="21.5" text-anchor="middle" class="chip-text sans" font-size="14" font-weight="600">Self-hosted</text>
+      <rect x="300" width="112" height="32" rx="16" class="chip"/>
+      <text x="356" y="21.5" text-anchor="middle" class="chip-text sans" font-size="14" font-weight="600">Real-time</text>
+    </g>
+  </g>
+
+  <!-- The document -->
+  <g transform="translate(640 44)">
+    <rect x="8" y="10" width="330" height="276" rx="14" class="shadow"/>
+    <rect x="0" y="0" width="330" height="276" rx="14" class="paper" stroke-width="1.5"/>
+    <text x="28" y="48" class="ink serif" font-size="22" font-weight="700">Flood barrier approved</text>
+    <rect x="28" y="72" width="270" height="9" rx="4.5" class="line"/>
+    <rect x="28" y="94" width="232" height="9" rx="4.5" class="line"/>
+
+    <!-- A suggestion: deleted, then inserted -->
+    <rect x="28" y="114" width="58" height="22" rx="4" fill="#fee2e2"/>
+    <text x="57" y="130" text-anchor="middle" font-size="15" fill="#b91c1c" class="sans">£12m</text>
+    <line x1="34" y1="125" x2="80" y2="125" stroke="#b91c1c" stroke-width="1.6"/>
+    <rect x="90" y="114" width="70" height="22" rx="4" fill="#dcfce7"/>
+    <text x="125" y="130" text-anchor="middle" font-size="15" fill="#15803d" class="sans" font-weight="600">£12.4m</text>
+    <rect x="90" y="134" width="70" height="2" fill="#16a34a"/>
+    <rect x="168" y="120" width="130" height="9" rx="4.5" class="line"/>
+
+    <!-- A comment highlight -->
+    <rect x="28" y="152" width="150" height="20" rx="4" fill="#fde68a" opacity=".75"/>
+    <rect x="186" y="157" width="112" height="9" rx="4.5" class="line"/>
+    <rect x="28" y="185" width="250" height="9" rx="4.5" class="line"/>
+    <rect x="28" y="207" width="198" height="9" rx="4.5" class="line"/>
+
+    <!-- A collaborator's cursor -->
+    <rect x="226" y="199" width="2.5" height="24" fill="#7c3aed"/>
+    <rect x="226" y="184" width="38" height="16" rx="3" fill="#7c3aed"/>
+    <text x="245" y="196" text-anchor="middle" font-size="11" fill="#fff" class="sans" font-weight="600">Bob</text>
+    <rect x="28" y="235" width="140" height="9" rx="4.5" class="line"/>
+  </g>
+
+  <!-- Margin cards -->
+  <g transform="translate(990 70)">
+    <rect x="5" y="7" width="168" height="104" rx="12" class="shadow"/>
+    <rect width="168" height="104" rx="12" class="card" stroke-width="1.5"/>
+    <rect width="4" height="104" rx="2" fill="#16a34a"/>
+    <rect x="16" y="14" width="22" height="22" rx="11" fill="#4f46e5"/>
+    <text x="27" y="29.5" text-anchor="middle" font-size="10" fill="#fff" class="sans" font-weight="700">AI</text>
+    <text x="46" y="30" class="ink sans" font-size="13" font-weight="600">Fact-check desk</text>
+    <text x="16" y="58" class="muted sans" font-size="12.5">Suggested £12.4m</text>
+    <rect x="16" y="70" width="62" height="24" rx="6" fill="none" stroke="#94a3b8"/>
+    <text x="47" y="86.5" text-anchor="middle" class="muted sans" font-size="12">Reject</text>
+    <rect x="86" y="70" width="66" height="24" rx="6" fill="#2563eb"/>
+    <text x="119" y="86.5" text-anchor="middle" fill="#fff" class="sans" font-size="12" font-weight="600">Accept</text>
+  </g>
+  <g transform="translate(990 192)">
+    <rect x="5" y="7" width="168" height="84" rx="12" class="shadow"/>
+    <rect width="168" height="84" rx="12" class="card" stroke-width="1.5"/>
+    <rect width="4" height="84" rx="2" fill="#f59e0b"/>
+    <rect x="16" y="14" width="22" height="22" rx="11" fill="#db2777"/>
+    <text x="27" y="29.5" text-anchor="middle" font-size="11" fill="#fff" class="sans" font-weight="700">C</text>
+    <text x="46" y="30" class="ink sans" font-size="13" font-weight="600">Carol</text>
+    <text x="16" y="56" class="muted sans" font-size="12.5">Is this quote on</text>
+    <text x="16" y="72" class="muted sans" font-size="12.5">the record?</text>
+  </g>
+</svg>

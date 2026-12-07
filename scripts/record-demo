@@ -1,0 +1,34 @@
+#!/usr/bin/env sh
+# Records the newsroom demo for the project page, on a fresh stack of its own
+# (localhost:8095, removed afterwards), then joins the two windows into one video.
+#   scripts/record-demo                → docs/demo/newsroom.mp4, newsroom.gif and stills
+#   scripts/record-demo --encode-only  → only rebuild the video files from the last recording
+set -e
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+OUT="$ROOT/docs/demo"
+WORK="$ROOT/.cache/demo"
+FFMPEG_IMAGE=linuxserver/ffmpeg:latest
+
+if [ "$1" != "--encode-only" ]; then
+  export ENTRELINHA_HOST=localhost ENTRELINHA_BIND=127.0.0.1 ENTRELINHA_PORT=8095
+  compose() { docker compose -p entrelinha-demo -f "$ROOT/docker-compose.yml" "$@"; }
+  compose up -d --build --wait
+  trap 'compose down -v >/dev/null 2>&1' EXIT
+  rm -rf "$WORK" && mkdir -p "$WORK"
+  E2E_URL=http://localhost:8095 "$ROOT/scripts/browser-test" --config demo.config.ts
+fi
+mkdir -p "$OUT"
+
+ffmpeg() {
+  docker run --rm --user "$(id -u):$(id -g)" --entrypoint ffmpeg -v "$ROOT":/work -w /work "$FFMPEG_IMAGE" \
+    -hide_banner -loglevel error -y "$@"
+}
+SIDE="[0:v][1:v]hstack=inputs=2,fps=25"
+ffmpeg -i .cache/demo/alice.webm -i .cache/demo/bob.webm \
+  -filter_complex "$SIDE" -c:v libx264 -pix_fmt yuv420p -crf 26 -preset slow -movflags +faststart \
+  -shortest docs/demo/newsroom.mp4
+ffmpeg -i docs/demo/newsroom.mp4 \
+  -filter_complex "fps=8,scale=1440:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" \
+  docs/demo/newsroom.gif
+cp "$WORK"/still-*.png "$OUT"/
+ls -lh "$OUT"

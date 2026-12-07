@@ -6,6 +6,20 @@ ProseMirror and hosted by whoever uses it.
 
 > Status: MVP. Phases 1–7 of the plan work end to end; phase 8 (public release) is next.
 
+## See it in a newsroom
+
+![A reporter and an editor working on the same story, with an AI fact-checker](docs/demo/newsroom.gif)
+
+A reporter files a story while the editor suggests changes in real time. An AI
+fact-checking agent corrects two figures, but it can only *suggest*, and the copy desk
+questions a quote in the margin. The editor accepts what holds up and names the
+version for publication, with every change kept and attributed.
+([Full-resolution video](docs/demo/newsroom.mp4), 76 s. The newsroom and people are fictional.)
+
+| Suggestions, signed by person or agent | Comments in the margin | History, coloured by author |
+| --- | --- | --- |
+| ![Suggestions from the editor and the fact-check agent](docs/demo/still-suggestions.png) | ![A comment thread on a quote](docs/demo/still-comments.png) | ![Comparing the first and the final version](docs/demo/still-history.png) |
+
 ## Run it
 
 Needs Docker with Compose.
@@ -139,6 +153,7 @@ scripts/dev pnpm check
 | Integration (real PostgreSQL; creates and drops its own databases) | `docker compose up -d db && DEV_NETWORK=entrelinha_default DATABASE_URL=postgres://entrelinha:entrelinha@db:5432/entrelinha scripts/dev pnpm test` |
 | Whole stack through the API, with real logins (`E2E_URL` is where entrelinha is) | `docker compose up -d && E2E_URL=http://localhost:8080 DEV_NETWORK=host scripts/dev pnpm --filter @entrelinha/server exec vitest run src/e2e.test.ts` |
 | Browser (reads the address from `.env`) | `docker compose up -d && scripts/browser-test` (screenshots in `e2e/screenshots`) |
+| The demo above (records on its own stack at `localhost:8095`, then removes it) | `scripts/record-demo` (writes `docs/demo/`) |
 
 The suggestion mode and the authority have property tests: hundreds of random edit
 sequences by several authors or clients, checking that documents stay valid, that

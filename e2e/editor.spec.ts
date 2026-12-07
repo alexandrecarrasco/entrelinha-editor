@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, request, test, type Browser, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 
 const SHOTS = "screenshots";
@@ -137,7 +137,7 @@ test("two people edit, suggest, comment and see each other", async ({ browser })
 
   // Share with Bob through the dialog.
   await alice.getByRole("button", { name: "Share" }).click();
-  await alice.getByPlaceholder("Email of someone who has logged in").fill("bob@example.com");
+  await alice.getByPlaceholder("Name or email").fill("bob@example.com");
   await alice.getByRole("button", { name: "Add", exact: true }).click();
   await expect(alice.locator(".members li", { hasText: "Bob" })).toBeVisible();
   await alice.getByRole("button", { name: "Close" }).click();
@@ -382,4 +382,144 @@ test("the slash menu, the bar over a selection, in-page confirmations and deleti
   await expect(page.getByRole("heading", { name: "Documents" })).toBeVisible();
   await expect(rows).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("typing inside someone's suggestion stays your own words, and undoing an accept brings the suggestion back", async ({ browser }) => {
+  const alice = await loginAs(browser, "alice@example.com");
+  const bob = await loginAs(browser, "bob@example.com");
+  const id = await newDocument(alice);
+  await alice.locator(".doc-title").click();
+  await alice.keyboard.type("Signed words");
+  await alice.keyboard.press("Enter");
+  await alice.keyboard.type("Body text.");
+  await alice.request.put(`/api/documents/${id}/members`, { data: { email: "bob@example.com", role: "editor" } });
+
+  // Bob suggests adding a word.
+  await bob.goto(`/d/${id}`);
+  await expect(bob.locator(".editor p")).toHaveText("Body text.");
+  await bob.getByRole("button", { name: "Suggesting" }).click();
+  await bob.locator(".editor p").click();
+  await bob.keyboard.press("End");
+  await bob.keyboard.type(" Extra.");
+  await expect(alice.locator(".editor ins")).toHaveText(" Extra.");
+
+  // Alice, editing directly, types in the middle of it: her letters are not Bob's suggestion.
+  await alice.locator(".editor p").click();
+  await alice.keyboard.press("End");
+  for (let i = 0; i < 3; i++) await alice.keyboard.press("ArrowLeft");
+  await alice.keyboard.type("ZZ");
+  for (const page of [alice, bob]) {
+    await expect(page.locator(".editor p")).toHaveText("Body text. ExtZZra.");
+    await expect(page.locator(".editor ins")).toHaveText([" Ext", "ra."]);
+  }
+  await expect(alice.locator(".status")).toHaveText("Saved");
+  await expect(alice.getByText(/was not saved/)).toHaveCount(0);
+
+  // She accepts the suggestion, then undoes that: it is Bob's suggestion again, for both.
+  await alice.locator(".card.suggestion").getByRole("button", { name: "Accept" }).click();
+  await expect(bob.locator(".editor ins")).toHaveCount(0);
+  await alice.locator(".editor p").click();
+  await alice.keyboard.press("Control+z");
+  for (const page of [alice, bob]) await expect(page.locator(".editor ins")).toHaveText([" Ext", "ra."]);
+  await expect(bob.locator(".card.suggestion")).toContainText("Extra.");
+  await expect(alice.locator(".status")).toHaveText("Saved");
+  await expect(alice.getByText(/was not saved/)).toHaveCount(0);
+});
+
+test("an agent can be revoked, and a failed login is explained", async ({ browser, baseURL }) => {
+  const alice = await loginAs(browser, "alice@example.com");
+  await newDocument(alice);
+  const name = `Revocable ${Date.now()}`;
+  await alice.getByRole("button", { name: "Share" }).click();
+  await alice.getByPlaceholder("New agent name").fill(name);
+  await alice.getByRole("button", { name: "Create agent" }).click();
+  const token = await alice.locator(".token code").textContent();
+
+  const asAgent = await request.newContext({ baseURL: baseURL!, extraHTTPHeaders: { authorization: `Bearer ${token}` } });
+  expect((await asAgent.get("/api/me")).status()).toBe(200);
+
+  await alice.getByRole("button", { name: `Revoke ${name}` }).click();
+  await alice.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
+  await expect(alice.getByRole("button", { name: `Revoke ${name}` })).toHaveCount(0);
+  await expect(alice.locator(".members li", { hasText: name })).toHaveCount(0);
+  expect((await asAgent.get("/api/me")).status()).toBe(401);
+  await asAgent.dispose();
+
+  // Someone sent back from the identity provider without a login sees why, in words.
+  const visitor = await (await browser.newContext()).newPage();
+  await visitor.goto("/?login_error=access_denied");
+  await expect(visitor.getByRole("alert")).toContainText("Login was cancelled");
+  await visitor.goto("/api/auth/callback?error=access_denied&state=x");
+  await expect(visitor.getByRole("alert")).toContainText("Login took too long");
+});
+
+test("sharing suggests people by name, and holds a share for someone who has not logged in yet", async ({ browser }) => {
+  const alice = await loginAs(browser, "alice@example.com");
+  await loginAs(browser, "bob@example.com"); // so that Bob has an account to be found
+  await newDocument(alice);
+  await alice.getByRole("button", { name: "Share" }).click();
+  const box = alice.getByPlaceholder("Name or email");
+
+  // A few letters of a name are enough: pick Bob from the list.
+  await box.fill("bo");
+  await alice.getByRole("option", { name: /Bob/ }).click();
+  await expect(box).toHaveValue("Bob (bob@example.com)");
+  await alice.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(alice.locator(".members li", { hasText: "bob@example.com" })).toBeVisible();
+  await expect(box).toHaveValue("");
+  // Already a member: not suggested again.
+  await box.fill("bo");
+  await alice.waitForTimeout(500);
+  await expect(alice.getByRole("listbox", { name: "People" })).toHaveCount(0);
+
+  // An address nobody has logged in with waits as an invitation, and can be taken back.
+  const stranger = `newcomer${Date.now()}@example.com`;
+  await box.fill(stranger);
+  await alice.getByRole("button", { name: "Add", exact: true }).click();
+  const invited = alice.getByRole("list", { name: "Invited" }).getByRole("listitem");
+  await expect(invited).toContainText(stranger);
+  await expect(invited).toContainText("gets access at their first login");
+  await alice.screenshot({ path: `${SHOTS}/7-share-picker.png` });
+  await alice.getByRole("button", { name: `Remove ${stranger}` }).click();
+  await expect(alice.getByRole("list", { name: "Invited" })).toHaveCount(0);
+
+  // Neither a name from the list nor an address: it says what to do.
+  await box.fill("nobody in particular");
+  await alice.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(alice.getByText("Pick someone from the list, or type their email address.")).toBeVisible();
+});
+
+test("an assistant connects as your own agent, and what it suggests shows under that name", async ({ browser }) => {
+  const alice = await loginAs(browser, "alice@example.com");
+  await newDocument(alice);
+  await alice.locator(".ProseMirror").click();
+  await alice.keyboard.type("The assistent reads this.");
+  await expect(alice.getByText("Saved")).toBeVisible();
+  const documentId = alice.url().split("/d/")[1]!;
+
+  await alice.getByRole("button", { name: /^Account/ }).click();
+  await alice.getByRole("menuitem", { name: "Connect an AI assistant" }).click();
+  const dialog = alice.getByRole("dialog", { name: "Connect an AI assistant" });
+  // "Create token" the first time; "New token" (with a question) when this account already has one.
+  const make = dialog.getByRole("button", { name: /^(Create|New) token$/ });
+  await expect(make).toBeVisible();
+  const again = (await make.textContent()) === "New token";
+  await make.click();
+  if (again) await alice.getByRole("alertdialog").getByRole("button", { name: "New token" }).click();
+  await expect(dialog.getByText("Copy the token now")).toBeVisible();
+  const token = (await dialog.locator(".token > code").nth(1).textContent())!;
+  const url = (await dialog.locator(".token > code").nth(0).textContent())!;
+  expect(url).toMatch(/\/api\/mcp$/);
+  await alice.screenshot({ path: `${SHOTS}/8-assistant.png` });
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  // What an assistant does with that: one MCP call, as the agent.
+  const assistant = await browser.newContext({ ignoreHTTPSErrors: true });
+  const answer = await assistant.request.post(new URL("/api/mcp", alice.url()).href, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "suggest_edits", arguments: { document_id: documentId, edits: [{ find: "assistent", replace: "assistant" }] } } },
+  });
+  expect((await answer.json()).result.isError).toBeUndefined();
+  await expect(alice.locator(".margin-card, .card").filter({ hasText: "Alice · Agent" }).first()).toBeVisible();
+  await alice.screenshot({ path: `${SHOTS}/9-assistant-suggestion.png` });
 });

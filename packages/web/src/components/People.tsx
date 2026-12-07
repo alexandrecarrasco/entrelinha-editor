@@ -1,8 +1,9 @@
 import { Bot, LogOut, Monitor, Moon, Sun } from "lucide-react";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { currentTheme, setTheme, subscribeTheme } from "../theme.js";
 import { api, type Me } from "../api.js";
 import { userColor } from "./colors.js";
+import { AssistantDialog } from "./AssistantDialog.js";
 import { Popover } from "./Popover.js";
 
 export interface Person {
@@ -53,7 +54,10 @@ export function Avatar({
 
 /** The signed-in person's avatar; opens a small menu with their name and Log out. */
 export function AccountMenu({ me }: { me: Me }) {
+  const [assistant, setAssistant] = useState(false);
   return (
+    <>
+    {assistant && <AssistantDialog onClose={() => setAssistant(false)} />}
     <Popover
       label={`Account: ${me.display_name}`}
       tip="Account"
@@ -61,13 +65,27 @@ export function AccountMenu({ me }: { me: Me }) {
       className="account-button"
       button={<Avatar id={me.id} name={me.display_name} />}
     >
-      {() => (
+      {(close) => (
         <div role="menu" aria-label="Account">
           <div className="account-who">
             <strong>{me.display_name}</strong>
             {me.email && <span className="meta">{me.email}</span>}
           </div>
           <ThemeChoice />
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              close();
+              setAssistant(true);
+            }}
+          >
+            <span className="menu-icon">
+              <Bot size={18} strokeWidth={2} aria-hidden="true" />
+            </span>
+            <span className="menu-label">Connect an AI assistant</span>
+          </button>
           <button
             type="button"
             role="menuitem"
@@ -82,6 +100,7 @@ export function AccountMenu({ me }: { me: Me }) {
         </div>
       )}
     </Popover>
+    </>
   );
 }
 

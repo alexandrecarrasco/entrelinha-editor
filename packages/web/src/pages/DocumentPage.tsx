@@ -102,6 +102,20 @@ export function DocumentPage({ documentId, me }: { documentId: string; me: Me })
   }
   if (!doc.state) return <main className="page-message">Loading…</main>;
 
+  /** Back to the list; leaving closes the link, so unsaved changes would be lost. */
+  async function leave() {
+    if (doc.unsaved) {
+      const yes = await ask({
+        title: "Leave without saving?",
+        body: "Your last changes have not reached the server yet. If you leave now, they are lost.",
+        confirm: "Leave",
+        danger: true,
+      });
+      if (!yes) return;
+    }
+    navigate("/");
+  }
+
   const suggestionCount = new Set(findSuggestionRanges(doc.state.doc).map((r) => r.mark.attrs.suggestion_id)).size;
 
   return (
@@ -122,14 +136,22 @@ export function DocumentPage({ documentId, me }: { documentId: string; me: Me })
               data-tip="All documents"
               onClick={(e) => {
                 e.preventDefault();
-                navigate("/");
+                void leave();
               }}
             >
               <ArrowLeft size={18} strokeWidth={2} aria-hidden="true" />
             </a>
             <span className="topbar-title">{doc.state.doc.firstChild?.textContent || "Untitled"}</span>
             <span className={`status ${doc.status}`} title={doc.status}>
-              {doc.status === "online" ? "Saved" : doc.status === "connecting" ? "Connecting…" : "Offline — reconnecting"}
+              {doc.status === "online"
+                ? doc.unsaved
+                  ? "Saving…"
+                  : "Saved"
+                : doc.status === "connecting"
+                  ? "Connecting…"
+                  : doc.unsaved
+                    ? "Offline — changes not saved yet"
+                    : "Offline — reconnecting"}
             </span>
             <div className="spacer" />
             <div className="presence" aria-label="Who is here">
@@ -220,6 +242,7 @@ export function DocumentPage({ documentId, me }: { documentId: string; me: Me })
             <ShareDialog
               documentId={documentId}
               members={info.members}
+              pending={info.pending ?? []}
               meId={me.id}
               onChanged={loadInfo}
               onClose={() => setPanel("none")}

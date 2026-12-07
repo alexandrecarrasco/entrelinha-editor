@@ -101,5 +101,16 @@ export const tables: Extension = {
   nodes: nodes(),
   markdown: {
     nodes: { table: writeTable, table_row: unused, table_cell: unused, table_header: unused },
+    read: {
+      enable: ["table"],
+      tokens: {
+        table: { node: "table" },
+        thead: { skip: true },
+        tbody: { skip: true },
+        tr: { node: "table_row" },
+        th: { node: "table_header", wrapInline: "paragraph" },
+        td: { node: "table_cell", wrapInline: "paragraph" },
+      },
+    },
   },
 };

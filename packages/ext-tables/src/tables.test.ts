@@ -77,3 +77,22 @@ describe("tables extension", () => {
     expect(rejected.eq(doc)).toBe(true);
   });
 });
+
+describe("tables from Markdown", () => {
+  it("reads a table back as it was written", async () => {
+    const { createKit, fromMarkdown, toMarkdown, checkDocument, suggestContent, listSuggestions } = await import("@entrelinha/schema");
+    const kit = createKit([tables]);
+    const markdown = "| Setting | Default |\n| --- | --- |\n| `PORT` | **8080** |\n| Two<br>lines |  |";
+    const [table] = fromMarkdown(kit.schema, markdown);
+    expect(table!.type.name).toBe("table");
+    expect(table!.childCount).toBe(3);
+    expect(table!.firstChild!.firstChild!.type.name).toBe("table_header");
+    const doc = kit.schema.node("doc", null, [kit.schema.node("title"), table!]);
+    checkDocument(doc);
+    expect(toMarkdown(doc)).toBe(`# \n\n${markdown.replace("| --- | --- |", "| --- | --- |")}`);
+
+    const suggested = suggestContent(kit.createEmptyDoc("T"), markdown, {}, { authorId: "agent" }).transform.doc;
+    checkDocument(suggested);
+    expect(listSuggestions(suggested)[0]!.inserted).toContain("PORT");
+  });
+});

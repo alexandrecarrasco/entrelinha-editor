@@ -42,6 +42,8 @@ services:
       ASSETS_DIR: /data/assets
       # Each person's first login creates a document that shows what entrelinha does.
       WELCOME_DOCUMENT: ${WELCOME_DOCUMENT:-true}
+      SESSION_DAYS: ${SESSION_DAYS:-30}
+      UPLOAD_QUOTA_MB: ${UPLOAD_QUOTA_MB:-1024}
       OIDC_ISSUER: ${OIDC_ISSUER:-http://${ENTRELINHA_HOST:-localhost}:5556/dex}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-entrelinha}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-entrelinha-local-secret}

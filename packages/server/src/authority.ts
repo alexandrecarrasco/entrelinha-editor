@@ -1,6 +1,15 @@
-import { checkDocument, checkStepsAllowed, documentTitle, NOT_YOUR_SUGGESTION, type Kit, type Role } from "@entrelinha/schema";
+import {
+  checkDocument,
+  checkStepsAllowed,
+  documentTitle,
+  foreignSuggestionIds,
+  NOT_YOUR_SUGGESTION,
+  suggestionRuns,
+  type Kit,
+  type Role,
+} from "@entrelinha/schema";
 import type { Node as PMNode } from "prosemirror-model";
-import { Step } from "prosemirror-transform";
+import { ReplaceAroundStep, ReplaceStep, Step } from "prosemirror-transform";
 import { isUniqueViolation, transaction, type Pool } from "./db.js";
 
 /** One committed step, as stored and as broadcast. */
@@ -33,6 +42,8 @@ interface LoadedDocument {
 export interface AuthorityOptions {
   /** Write a snapshot after this many steps since the last one. */
   snapshotEvery?: number;
+  /** Older than this many versions, keep one snapshot per this many versions. */
+  snapshotSpacing?: number;
   /** Called after steps are committed (here or, via catchUp, by another instance). */
   onCommitted?: (documentId: string, records: StepRecord[]) => void;
   /** Called after steps are committed here, inside the transaction, to tell other instances. */
@@ -54,6 +65,7 @@ export class Authority {
   private readonly open = new Set<string>();
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly snapshotEvery: number;
+  private readonly snapshotSpacing: number;
 
   constructor(
     private readonly pool: Pool,
@@ -62,6 +74,7 @@ export class Authority {
     private readonly options: AuthorityOptions = {},
   ) {
     this.snapshotEvery = options.snapshotEvery ?? 50;
+    this.snapshotSpacing = options.snapshotSpacing ?? 1000;
   }
 
   /** The current document and version. */
@@ -133,17 +146,21 @@ export class Authority {
    * Steps made by the server on someone's behalf (restoring a version, an AI agent's
    * suggestion). `build` runs against the current document, inside the queue, so its steps
    * always apply. Returning null means there is nothing to do.
+   *
+   * `trusted` skips the check of who may write what: only for steps the server made from
+   * the document's own history (restoring a version), after the caller checked the role.
    */
   submitServer(
     documentId: string,
     actor: Actor,
     build: (doc: PMNode) => Step[] | null,
+    options: { trusted?: boolean } = {},
   ): Promise<SubmitResult> {
     return this.exclusive(documentId, async (): Promise<SubmitResult> => {
       const loaded = await this.load(documentId);
       const steps = build(loaded.doc);
       if (!steps || steps.length === 0) return { ok: true, version: loaded.version };
-      return this.commit(loaded, actor, steps, "server");
+      return this.commit(loaded, actor, steps, "server", options.trusted);
     }).finally(() => this.dropIfClosed(documentId));
   }
 
@@ -181,12 +198,13 @@ export class Authority {
     this.docs.delete(documentId);
   }
 
-  private async commit(loaded: LoadedDocument, actor: Actor, steps: Step[], clientId: string): Promise<SubmitResult> {
-    let forbidden = checkStepsAllowed(loaded.doc, steps, actor);
+  private async commit(loaded: LoadedDocument, actor: Actor, steps: Step[], clientId: string, trusted = false): Promise<SubmitResult> {
+    let forbidden = trusted ? null : checkStepsAllowed(loaded.doc, steps, actor);
     if (forbidden === NOT_YOUR_SUGGESTION) {
-      // Undoing an accept, or restoring a version, brings back suggestions the document no
-      // longer has. Those are allowed: they were made by their authors, earlier.
-      forbidden = checkStepsAllowed(loaded.doc, steps, actor, await this.pastSuggestions(loaded.id));
+      // Undoing an accept, a reject or a deletion brings back a suggestion as it read
+      // earlier. That is allowed: its author wrote it. The history says what it read.
+      const past = await this.pastSuggestions(loaded, foreignSuggestionIds(steps, actor.id));
+      forbidden = checkStepsAllowed(loaded.doc, steps, actor, past);
     }
     if (forbidden) return { ok: false, reason: "forbidden", message: forbidden };
 
@@ -248,31 +266,88 @@ export class Authority {
     return { ok: true, version: newVersion };
   }
 
-  /** Every suggestion the document has ever had (id → author), from its snapshots and steps. */
-  private async pastSuggestions(documentId: string): Promise<Map<string, string>> {
-    const { rows } = await this.pool.query<{ id: string | null; author: string | null }>(
-      `SELECT DISTINCT m->'attrs'->>'suggestion_id' AS id, m->'attrs'->>'author_id' AS author
-         FROM (SELECT step AS j FROM steps WHERE document_id = $1
-               UNION ALL SELECT doc FROM snapshots WHERE document_id = $1) AS source,
-              LATERAL jsonb_path_query(source.j, 'lax $.** ? (@.type == "insertion" || @.type == "deletion")') AS m`,
-      [documentId],
+  /**
+   * What the suggestions `ids` have read over the document's history, by suggestion key:
+   * the document is replayed from just before they first appear, and their text is noted
+   * after every step that changes it.
+   */
+  private async pastSuggestions(loaded: LoadedDocument, ids: string[]): Promise<Map<string, Set<string>>> {
+    const past = new Map<string, Set<string>>();
+    if (ids.length === 0) return past;
+    const wanted = new Set(ids);
+    const note = (doc: PMNode) => {
+      for (const [key, runs] of suggestionRuns(doc)) {
+        if (!wanted.has((JSON.parse(key) as [string, string, string])[1])) continue;
+        let texts = past.get(key);
+        if (!texts) past.set(key, (texts = new Set()));
+        for (const run of runs) texts.add(run.text);
+      }
+    };
+    const carries = (doc: PMNode, from: number, to: number) => {
+      let found = false;
+      doc.nodesBetween(from, to, (node) => {
+        if (node.marks.some((m) => wanted.has(m.attrs.suggestion_id as string))) found = true;
+        return !found;
+      });
+      return found;
+    };
+
+    const { rows: first } = await this.pool.query<{ version: number | null }>(
+      `SELECT min(version) AS version FROM steps
+        WHERE document_id = $1 AND jsonb_path_exists(step, 'lax $.** ? (@.suggestion_id == $ids[*])', jsonb_build_object('ids', $2::jsonb))`,
+      [loaded.id, JSON.stringify(ids)],
     );
-    const authors = new Map<string, string>();
-    for (const row of rows) if (row.id && row.author) authors.set(row.id, row.author);
-    return authors;
+    let start = Math.max(0, (first[0]?.version ?? 1) - 1);
+    let doc = await this.docAt(loaded.id, start);
+    // Already there before the first step that names it: it came with an earlier snapshot.
+    if (start > 0 && carries(doc, 0, doc.content.size)) {
+      start = 0;
+      doc = await this.docAt(loaded.id, 0);
+    }
+    note(doc);
+
+    const { rows } = await this.pool.query<{ step: unknown }>(
+      "SELECT step FROM steps WHERE document_id = $1 AND version > $2 AND version <= $3 ORDER BY version",
+      [loaded.id, start, loaded.version],
+    );
+    for (const row of rows) {
+      const step = Step.fromJSON(this.kit.schema, row.step);
+      const text = JSON.stringify(row.step);
+      const changes =
+        ids.some((id) => text.includes(JSON.stringify(id))) ||
+        ((step instanceof ReplaceStep || step instanceof ReplaceAroundStep) && carries(doc, step.from, step.to));
+      const result = step.apply(doc);
+      if (!result.doc) throw new Error(`stored step no longer applies: ${result.failed}`);
+      doc = result.doc;
+      if (changes) note(doc);
+    }
+    return past;
   }
 
-  /** Writes the in-memory document as a snapshot. Failures only cost load time later. */
+  /**
+   * Writes the in-memory document as a snapshot, then thins out old ones: beyond the last
+   * `snapshotSpacing` versions, one per `snapshotSpacing` versions is enough to rebuild any
+   * past version quickly. Version 0 always stays. Failures only cost load time later.
+   */
   async snapshot(loaded: LoadedDocument): Promise<void> {
     const { version, doc } = loaded;
     loaded.snapshotVersion = version;
-    await this.pool
-      .query("INSERT INTO snapshots (document_id, version, doc) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [
+    try {
+      await this.pool.query("INSERT INTO snapshots (document_id, version, doc) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [
         loaded.id,
         version,
         JSON.stringify(doc.toJSON()),
-      ])
-      .catch((error: unknown) => console.error("snapshot failed:", error));
+      ]);
+      await this.pool.query(
+        `DELETE FROM snapshots s
+          WHERE s.document_id = $1 AND s.version > 0 AND s.version < $2::int - $3::int
+            AND EXISTS (SELECT 1 FROM snapshots o
+                         WHERE o.document_id = s.document_id AND o.version < s.version AND o.version / $3::int = s.version / $3::int)`,
+        [loaded.id, version, this.snapshotSpacing],
+      );
+    } catch (error) {
+      console.error("snapshot failed:", error);
+    }
   }
 
   /** Snapshots a document now if it has unsnapshotted steps (used when its last client leaves). */

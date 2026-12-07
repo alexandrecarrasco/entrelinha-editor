@@ -11,6 +11,9 @@ FFMPEG_IMAGE=linuxserver/ffmpeg:latest
 
 if [ "$1" != "--encode-only" ]; then
   export ENTRELINHA_HOST=localhost ENTRELINHA_BIND=127.0.0.1 ENTRELINHA_PORT=8095
+  # The demo logs in with the test accounts, whatever provider .env sets up for this machine.
+  export PUBLIC_URL= ENTRA_TENANT_ID= ENTRA_CLIENT_ID= ENTRA_CLIENT_SECRET=
+  export OIDC_ISSUER= OIDC_CLIENT_ID= OIDC_CLIENT_SECRET= OIDC_INTERNAL_URL=
   compose() { docker compose -p entrelinha-demo -f "$ROOT/docker-compose.yml" "$@"; }
   compose up -d --build --wait
   trap 'compose down -v >/dev/null 2>&1' EXIT

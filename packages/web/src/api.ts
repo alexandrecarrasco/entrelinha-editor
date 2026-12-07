@@ -56,11 +56,28 @@ export interface Member {
   role: Role;
 }
 
+/** A share waiting for its person's first login. */
+export interface PendingMember {
+  email: string;
+  display_name: string | null;
+  role: Role;
+}
+
 export interface DocumentInfo {
   id: string;
   title: string;
   role: Role;
   members: Member[];
+  /** Listed for owners only. */
+  pending: PendingMember[];
+}
+
+/** Someone to share with: an account (`user_id`), or a person in the directory who has not logged in yet. */
+export interface PersonSuggestion {
+  user_id?: string;
+  directory_id?: string;
+  name: string;
+  email: string | null;
 }
 
 export interface Comment {

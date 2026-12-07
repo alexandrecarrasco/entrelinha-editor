@@ -68,7 +68,7 @@ export class CollabConnection {
   }
 
   sendSteps(version: number, steps: unknown[]) {
-    this.send({ type: "steps", version, steps, client_id: this.clientId });
+    this.send({ type: "steps", version, steps });
   }
 
   sendPresence(anchor: number, head: number) {

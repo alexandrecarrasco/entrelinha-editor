@@ -236,6 +236,62 @@ describe.skipIf(!databaseUrl)("Authority", () => {
     });
   });
 
+  it("lets an undo bring a suggestion back as it read, and nothing more", async () => {
+    const documentId = await createDocument(db.pool, owner);
+    const authority = new Authority(db.pool, kit);
+    const json = (steps: readonly Step[]) => steps.map((s) => s.toJSON());
+    const asOwner = async (steps: readonly Step[]) =>
+      authority.submit(documentId, { id: owner, role: "owner" }, (await authority.current(documentId)).version, json(steps), "o");
+
+    // Someone else suggests "draft"; the owner cuts "ra" out of it, then accepts what is left.
+    const start = (await authority.current(documentId)).doc;
+    const typing = new Transform(start).insert(start.content.size - 1, schema.text("draft")).steps;
+    const suggested = suggestSteps(start, typing, { authorId: commenter })!.transform.steps;
+    expect(await authority.submit(documentId, { id: commenter, role: "editor" }, 0, json(suggested), "c")).toMatchObject({ ok: true });
+    const whole = (await authority.current(documentId)).doc;
+    const at = whole.content.size - 1 - "draft".length;
+    const mark = whole.nodeAt(at)!.marks[0]!;
+    expect(await asOwner(new Transform(whole).delete(at + 1, at + 3).steps)).toMatchObject({ ok: true });
+    const cut = (await authority.current(documentId)).doc;
+    expect(await asOwner(resolveSuggestions(cut, "accept").steps)).toMatchObject({ ok: true });
+    const accepted = (await authority.current(documentId)).doc;
+
+    // New words under the same suggestion: refused, though the suggestion did exist.
+    const title = new Transform(accepted).addMark(1, 5, mark).steps;
+    expect(await asOwner(title)).toMatchObject({ ok: false, reason: "forbidden" });
+    const more = new Transform(accepted).insert(at, schema.text("drafty", [mark])).steps;
+    expect(await asOwner(more)).toMatchObject({ ok: false, reason: "forbidden" });
+
+    // Undoing the accept ("dft"), then undoing the cut ("draft"): both as it read before.
+    expect(await asOwner(new Transform(accepted).addMark(at, at + 3, mark).steps)).toMatchObject({ ok: true });
+    const back = (await authority.current(documentId)).doc;
+    expect(await asOwner(new Transform(back).insert(at + 1, schema.text("ra", [mark])).steps)).toMatchObject({ ok: true });
+    expect((await authority.current(documentId)).doc.eq(whole)).toBe(true);
+  });
+
+  it("thins out old snapshots but can still rebuild every version", async () => {
+    const documentId = await createDocument(db.pool, owner);
+    const authority = new Authority(db.pool, kit, { snapshotEvery: 2, snapshotSpacing: 10 });
+    const c = new Client("c");
+    const docs = [c.state.doc];
+    for (let i = 0; i < 45; i++) {
+      c.type("x", 1000);
+      await sync(authority, documentId, [c], owner);
+      docs.push(c.state.doc);
+    }
+    await authority.flush(documentId);
+    const { rows } = await db.pool.query<{ version: number }>(
+      "SELECT version FROM snapshots WHERE document_id = $1 ORDER BY version",
+      [documentId],
+    );
+    const versions = rows.map((r) => r.version);
+    const current = (await authority.current(documentId)).version;
+    // One per ten versions further back than the last ten, every one of the recent ones.
+    expect(versions.filter((v) => v < current - 10)).toEqual([0, 10, 20, 30]);
+    expect(versions.filter((v) => v >= current - 10).length).toBeGreaterThan(3);
+    for (let v = 0; v <= current; v++) expect((await authority.docAt(documentId, v)).eq(docs[v]!)).toBe(true);
+  });
+
   it("keeps in memory only the documents someone has open", async () => {
     const authority = new Authority(db.pool, kit);
     const viaApi = await createDocument(db.pool, owner);

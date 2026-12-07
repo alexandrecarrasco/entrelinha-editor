@@ -24,6 +24,7 @@ describe("readConfig", () => {
       clientId: "entrelinha",
       clientSecret: "s",
       internalUrl: "http://dex:5556/dex",
+      entraTenant: undefined,
     });
   });
 
@@ -47,6 +48,7 @@ describe("readConfig", () => {
       clientId: "client",
       clientSecret: "secret",
       internalUrl: undefined,
+      entraTenant: "11111111-2222-3333-4444-55555555aaaa",
     });
   });
 
@@ -61,5 +63,13 @@ describe("readConfig", () => {
 
   it("refuses a port that is not a number", () => {
     expect(() => readConfig({ DATABASE_URL: "postgres://x", PORT: "abc" })).toThrow(/PORT/);
+  });
+
+  it("reads how long logins last and how much each person may upload", () => {
+    expect(readConfig({ DATABASE_URL: "postgres://x" })).toMatchObject({ sessionDays: 30, uploadQuotaBytes: 1024 * 1024 * 1024 });
+    const config = readConfig({ DATABASE_URL: "postgres://x", SESSION_DAYS: "1", UPLOAD_QUOTA_MB: "0" });
+    expect(config).toMatchObject({ sessionDays: 1, uploadQuotaBytes: 0 });
+    expect(() => readConfig({ DATABASE_URL: "postgres://x", SESSION_DAYS: "0" })).toThrow(/SESSION_DAYS/);
+    expect(() => readConfig({ DATABASE_URL: "postgres://x", UPLOAD_QUOTA_MB: "lots" })).toThrow(/UPLOAD_QUOTA_MB/);
   });
 });

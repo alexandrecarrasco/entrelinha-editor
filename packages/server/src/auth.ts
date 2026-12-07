@@ -1,3 +1,4 @@
+import type { Role } from "@entrelinha/schema";
 import { createHash, randomBytes } from "node:crypto";
 import type http from "node:http";
 import * as oidc from "openid-client";
@@ -10,11 +11,29 @@ export interface User {
   kind: "person" | "agent";
   displayName: string;
   email: string | null;
+  /** For a person's own agent: that person's id. */
+  personalOf: string | null;
 }
+
+/** How a personal agent is called: after its person, so everyone sees whose it is. */
+export const personalAgentName = (personName: string) => `${personName} · Agent`;
+
+/**
+ * Whose document access counts for `user`. A personal agent has no access of its own: it
+ * goes where its person goes.
+ */
+export const accessSubject = (user: User) => user.personalOf ?? user.id;
+
+/**
+ * What `user` may do with a document on which the access subject has `role`. A personal
+ * agent never gets more than a commenter does (read, suggest through the API, comment),
+ * whatever its person may do.
+ */
+export const effectiveRole = (user: User, role: Role): Role => (user.personalOf && role !== "viewer" ? "commenter" : role);
 
 const SESSION_COOKIE = "entrelinha_session";
 const LOGIN_COOKIE = "entrelinha_login";
-const SESSION_DAYS = 30;
+const DEFAULT_SESSION_DAYS = 30;
 
 export function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -29,7 +48,9 @@ export async function authenticate(pool: Pool, req: http.IncomingMessage): Promi
   const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
   if (bearer) {
     const { rows } = await pool.query(
-      "SELECT id, kind, display_name, email FROM users WHERE token_hash = $1 AND kind = 'agent'",
+      `SELECT id, kind, display_name, email, personal_of FROM users
+        WHERE token_hash = $1 AND kind = 'agent' AND revoked_at IS NULL
+          AND (token_expires_at IS NULL OR token_expires_at > now())`,
       [hashToken(bearer)],
     );
     return rows[0] ? toUser(rows[0]) : null;
@@ -37,7 +58,7 @@ export async function authenticate(pool: Pool, req: http.IncomingMessage): Promi
   const session = parseCookies(req.headers.cookie).get(SESSION_COOKIE);
   if (!session) return null;
   const { rows } = await pool.query(
-    `SELECT u.id, u.kind, u.display_name, u.email
+    `SELECT u.id, u.kind, u.display_name, u.email, u.personal_of
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.id = $1 AND s.expires_at > now()`,
     [hashToken(session)],
@@ -45,18 +66,53 @@ export async function authenticate(pool: Pool, req: http.IncomingMessage): Promi
   return rows[0] ? toUser(rows[0]) : null;
 }
 
-function toUser(row: { id: string; kind: "person" | "agent"; display_name: string; email: string | null }): User {
-  return { id: row.id, kind: row.kind, displayName: row.display_name, email: row.email };
+function toUser(row: { id: string; kind: "person" | "agent"; display_name: string; email: string | null; personal_of: string | null }): User {
+  return { id: row.id, kind: row.kind, displayName: row.display_name, email: row.email, personalOf: row.personal_of };
+}
+
+/**
+ * Makes (or renews) `person`'s own agent and returns its new token, shown once. Any earlier
+ * token stops working. The token lasts `days` from now, and each login of the person renews it.
+ */
+export async function issuePersonalAgentToken(pool: Pool, person: User, days: number): Promise<string> {
+  const token = newToken();
+  await pool.query(
+    `INSERT INTO users (kind, display_name, token_hash, created_by, personal_of, token_expires_at)
+     VALUES ('agent', $1, $2, $3, $3, now() + make_interval(days => $4))
+     ON CONFLICT (personal_of) WHERE personal_of IS NOT NULL DO UPDATE
+       SET token_hash = EXCLUDED.token_hash, display_name = EXCLUDED.display_name,
+           token_expires_at = EXCLUDED.token_expires_at, revoked_at = NULL`,
+    [personalAgentName(person.displayName), hashToken(token), person.id, days],
+  );
+  return token;
+}
+
+/**
+ * The person logged in: their agent keeps their name, and its token lives on. Someone who
+ * can no longer log in (blocked at the provider) so loses their agent `days` later at most.
+ */
+export async function renewPersonalAgent(pool: Pool, personId: string, personName: string, days: number): Promise<void> {
+  await pool.query(
+    "UPDATE users SET display_name = $2, token_expires_at = now() + make_interval(days => $3) WHERE personal_of = $1",
+    [personId, personalAgentName(personName), days],
+  );
 }
 
 /** Starts a session for `userId` and returns the Set-Cookie header value. */
-export async function createSession(pool: Pool, userId: string, secure: boolean): Promise<string> {
+export async function createSession(pool: Pool, userId: string, secure: boolean, days = DEFAULT_SESSION_DAYS): Promise<string> {
   const token = newToken();
-  await pool.query(
-    `INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, now() + interval '${SESSION_DAYS} days')`,
-    [hashToken(token), userId],
-  );
-  return cookie(SESSION_COOKIE, token, { maxAge: SESSION_DAYS * 86400, secure });
+  await pool.query("INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, now() + make_interval(days => $3))", [
+    hashToken(token),
+    userId,
+    days,
+  ]);
+  return cookie(SESSION_COOKIE, token, { maxAge: days * 86400, secure });
+}
+
+/** Removes sessions that have ended; returns how many. They no longer log anyone in either way. */
+export async function deleteExpiredSessions(pool: Pool): Promise<number> {
+  const { rowCount } = await pool.query("DELETE FROM sessions WHERE expires_at <= now()");
+  return rowCount ?? 0;
 }
 
 /**
@@ -133,19 +189,41 @@ export class OidcLogin {
     });
   }
 
+  /**
+   * The provider sent the person back. A login that did not work out (cancelled, refused by
+   * the provider, took too long) returns them to the first page with the reason in
+   * `login_error`, which the page explains; they are in a browser, not reading JSON.
+   */
   async finish(req: http.IncomingMessage, res: http.ServerResponse) {
-    const configuration = await this.discover();
-    const raw = parseCookies(req.headers.cookie).get(LOGIN_COOKIE);
-    if (!raw) throw new HttpError(400, "login_expired", "login took too long; try again");
-    const pending = parsePending(raw);
+    const failed = (reason: string) =>
+      redirect(res, `/?login_error=${encodeURIComponent(reason)}`, {
+        "set-cookie": cookie(LOGIN_COOKIE, "", { maxAge: 0, secure: this.secure, path: "/api/auth" }),
+      });
 
-    const current = new URL(req.url ?? "", this.config.publicUrl);
-    const tokens = await oidc.authorizationCodeGrant(configuration, current, {
-      pkceCodeVerifier: pending.verifier,
-      expectedState: pending.state,
-    });
-    const claims = tokens.claims();
-    if (!claims) throw new HttpError(502, "login_failed", "provider returned no ID token");
+    const raw = parseCookies(req.headers.cookie).get(LOGIN_COOKIE);
+    let pending: ReturnType<typeof parsePending>;
+    try {
+      if (!raw) throw new Error("no login in progress");
+      pending = parsePending(raw);
+    } catch {
+      return failed("expired");
+    }
+
+    let claims: oidc.IDToken | undefined;
+    try {
+      const configuration = await this.discover();
+      const current = new URL(req.url ?? "", this.config.publicUrl);
+      const tokens = await oidc.authorizationCodeGrant(configuration, current, {
+        pkceCodeVerifier: pending.verifier,
+        expectedState: pending.state,
+      });
+      claims = tokens.claims();
+    } catch (error) {
+      if (error instanceof HttpError) return failed("unavailable");
+      console.error("login failed:", error);
+      return failed(loginErrorCode(error));
+    }
+    if (!claims) return failed("failed");
 
     const email = emailFromClaims(claims);
     const name =
@@ -161,10 +239,17 @@ export class OidcLogin {
        RETURNING id, (xmax = 0) AS created`,
       [claims.iss, claims.sub, email, name],
     );
+    await renewPersonalAgent(this.pool, rows[0]!.id, name, this.config.sessionDays).catch((error: unknown) =>
+      console.error("renewing the personal agent failed:", error),
+    );
+    const oid = isEntraTenant(claims.iss) && typeof claims.oid === "string" ? claims.oid : null;
+    await claimPendingShares(this.pool, rows[0]!.id, claims.iss, email, oid).catch((error: unknown) =>
+      console.error("claiming pending shares failed:", error),
+    );
     if (rows[0]!.created && this.onFirstLogin) {
       await this.onFirstLogin(rows[0]!.id).catch((error: unknown) => console.error("first-login setup failed:", error));
     }
-    const session = await createSession(this.pool, rows[0]!.id, this.secure);
+    const session = await createSession(this.pool, rows[0]!.id, this.secure, this.config.sessionDays);
     redirect(res, pending.returnTo, {
       "set-cookie": [session, cookie(LOGIN_COOKIE, "", { maxAge: 0, secure: this.secure, path: "/api/auth" })],
     });
@@ -180,6 +265,34 @@ export class OidcLogin {
   private get redirectUri() {
     return new URL("/api/auth/callback", this.config.publicUrl).href;
   }
+}
+
+/**
+ * Documents shared with this person before they had an account become theirs to open.
+ * They are recognised by the address the provider vouches for (see emailFromClaims) or by
+ * their directory id, and only within the provider the share was made under.
+ * Returns the documents gained.
+ */
+export async function claimPendingShares(
+  pool: Pool,
+  userId: string,
+  issuer: string,
+  email: string | null,
+  directoryId: string | null,
+): Promise<string[]> {
+  const { rows } = await pool.query<{ document_id: string }>(
+    `WITH claimed AS (
+       DELETE FROM pending_members
+        WHERE oidc_issuer = $2 AND (email = lower($3) OR directory_id = $4)
+        RETURNING document_id, role
+     )
+     INSERT INTO document_members (document_id, user_id, role)
+     SELECT DISTINCT ON (document_id) document_id, $1, role FROM claimed
+     ON CONFLICT (document_id, user_id) DO NOTHING
+     RETURNING document_id`,
+    [userId, issuer, email, directoryId],
+  );
+  return rows.map((r) => r.document_id);
 }
 
 /** Microsoft's own tenant for personal accounts: not an organisation's directory. */
@@ -223,6 +336,16 @@ export function safeReturnTo(value: string): string {
   } catch {
     return "/";
   }
+}
+
+/**
+ * A short code for why a login failed: the provider's own (`access_denied` when the person
+ * cancels or is not allowed in), or `failed`. Only the code reaches the page, never the
+ * provider's free text.
+ */
+export function loginErrorCode(error: unknown): string {
+  const code = (error as { error?: unknown } | null)?.error;
+  return typeof code === "string" && /^[a-z_]{1,40}$/.test(code) ? code : "failed";
 }
 
 function parsePending(raw: string): { verifier: string; state: string; returnTo: string } {

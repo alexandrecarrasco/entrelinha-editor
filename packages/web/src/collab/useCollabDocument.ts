@@ -1,9 +1,9 @@
 import { reactKeys } from "@handlewithcare/react-prosemirror";
-import { newUuid, suggestSteps } from "@entrelinha/schema";
+import { checkStepsAllowed, isSuggestionMark, newUuid, suggestSteps } from "@entrelinha/schema";
 import { collab, getVersion, receiveTransaction, sendableSteps } from "prosemirror-collab";
 import { history, isHistoryTransaction } from "prosemirror-history";
-import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
-import { ReplaceStep, Step } from "prosemirror-transform";
+import { EditorState, Selection, TextSelection, type Transaction } from "prosemirror-state";
+import { ReplaceAroundStep, ReplaceStep, Step } from "prosemirror-transform";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Role } from "../api.js";
@@ -29,6 +29,13 @@ export function duringReactWork<T>(fn: () => T): T {
   }
 }
 
+/** Steps sent at once: the server takes up to 1000, and a long time offline can gather more. */
+const MAX_STEPS_PER_MESSAGE = 500;
+/** With no answer to sent steps after this long, the link is taken as dead and reopened. */
+const ANSWER_TIMEOUT_MS = 15_000;
+/** After the server fails to store steps (not refuses them), they are sent again this much later. */
+const RETRY_MS = 2_000;
+
 /** Transactions with this meta skip suggestion mode (accepting, rejecting, commenting). */
 export const DIRECT = "entrelinha-direct";
 
@@ -37,6 +44,8 @@ export interface CollabDocument {
   dispatch: (tr: Transaction) => void;
   role: Role | null;
   status: ConnectionStatus;
+  /** True while the editor holds changes the server has not confirmed storing. */
+  unsaved: boolean;
   presence: RemotePresence[];
   /** Bumped whenever the server says comment threads changed. */
   threadsRevision: number;
@@ -46,7 +55,8 @@ export interface CollabDocument {
 }
 
 export function useCollabDocument(documentId: string, userId: string): CollabDocument {
-  const clientId = useMemo(() => newUuid(), []);
+  // The server only takes a client id that starts with its user's id.
+  const clientId = useMemo(() => `${userId}:${newUuid()}`, [userId]);
   const [state, setState] = useState<EditorState | null>(null);
   const [role, setRole] = useState<Role | null>(null);
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
@@ -58,6 +68,10 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
   const stateRef = useRef<EditorState | null>(null);
   const connRef = useRef<CollabConnection | null>(null);
   const inFlight = useRef(false);
+  const answerTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** True from a failed save until one works, so the failure is announced once. */
+  const failing = useRef(false);
   const ready = useRef(false);
   const early = useRef<StepsMessage[]>([]);
   const suggestingRef = useRef(false);
@@ -82,6 +96,12 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
     };
   }, []);
 
+  /** Nothing is on its way to the server any more: answered, or the link went down. */
+  const settle = useCallback(() => {
+    inFlight.current = false;
+    clearTimeout(answerTimer.current);
+  }, []);
+
   const trySend = useCallback(() => {
     const current = stateRef.current;
     if (!current || inFlight.current || !ready.current) return;
@@ -90,8 +110,13 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
     inFlight.current = true;
     connRef.current?.sendSteps(
       sendable.version,
-      sendable.steps.map((s) => s.toJSON()),
+      // The first ones only; the rest follow when these are confirmed.
+      sendable.steps.slice(0, MAX_STEPS_PER_MESSAGE).map((s) => s.toJSON()),
     );
+    // Every outcome has an answer. Silence means the message or its answer was lost:
+    // joining again from our version brings what we missed, and sends what is unconfirmed.
+    clearTimeout(answerTimer.current);
+    answerTimer.current = setTimeout(() => connRef.current?.reconnect(), ANSWER_TIMEOUT_MS);
   }, []);
 
   const pushPresenceToEditor = useCallback(() => {
@@ -123,10 +148,13 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
         { mapSelectionBackward: true },
       );
       commit(current.apply(tr));
-      if (fresh.some((s) => s.client_id === clientId)) inFlight.current = false;
+      if (fresh.some((s) => s.client_id === clientId)) {
+        settle();
+        failing.current = false;
+      }
       trySend();
     },
-    [clientId, commit, trySend],
+    [clientId, commit, trySend, settle],
   );
 
   const flushEarly = useCallback(() => {
@@ -177,7 +205,7 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
             setError("The connection was reset and your last unsaved changes could not be kept.");
           }
           ready.current = true;
-          inFlight.current = false;
+          settle();
           setRole(newRole as Role);
           presenceRef.current = new Map(list.map((p) => [p.client_id, p]));
           commit(created);
@@ -186,7 +214,7 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
         },
         resume(_version, newRole, list) {
           ready.current = true;
-          inFlight.current = false;
+          settle();
           setRole(newRole as Role);
           presenceRef.current = new Map(list.map((p) => [p.client_id, p]));
           pushPresenceToEditor();
@@ -195,7 +223,7 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
         },
         steps: applySteps,
         rejected(version) {
-          inFlight.current = false;
+          settle();
           const current = stateRef.current;
           // Resend only once we hold the steps that beat us; they are on their way otherwise.
           if (current && getVersion(current) >= version) trySend();
@@ -218,7 +246,7 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
           setStatus(s);
           if (s !== "online") {
             ready.current = false;
-            inFlight.current = false;
+            settle();
           }
         },
         error(message, fatal, refused) {
@@ -228,9 +256,17 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
             // afresh, which replaces the document with the server's copy.
             refusedRef.current = message;
             ready.current = false;
-            inFlight.current = false;
+            settle();
             conn.reconnect();
-          } else showNotice(message);
+          } else {
+            // The server could not store the steps this time (its database was away, say).
+            // They are still ours to send: try again shortly, and say so once.
+            settle();
+            if (!failing.current) notify(`Saving failed (${message}). Trying again…`, "error");
+            failing.current = true;
+            clearTimeout(retryTimer.current);
+            retryTimer.current = setTimeout(trySend, RETRY_MS);
+          }
         },
       },
       () => (stateRef.current && refusedRef.current === null ? getVersion(stateRef.current) : null),
@@ -240,9 +276,21 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
     return () => {
       conn.close();
       connRef.current = null;
+      clearTimeout(answerTimer.current);
+      clearTimeout(retryTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentId]);
+
+  // Closing or reloading the page with changes the server has not stored would lose them:
+  // the browser asks first.
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (stateRef.current && sendableSteps(stateRef.current)) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
 
   const showNotice = (message: string) => notify(message);
 
@@ -267,6 +315,8 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
           return;
         }
         tr = converted;
+      } else if (tr.docChanged && !tr.getMeta(DIRECT) && !isHistoryTransaction(tr)) {
+        tr = withoutOthersSuggestions(current, tr, userId);
       }
       commit(current.apply(tr));
       if (tr.docChanged) trySend();
@@ -280,7 +330,8 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
     setSuggestingState(on);
   }, []);
 
-  return { state, dispatch, role, status, presence, threadsRevision, error, suggesting, setSuggesting };
+  const unsaved = state !== null && sendableSteps(state) !== null;
+  return { state, dispatch, role, status, unsaved, presence, threadsRevision, error, suggesting, setSuggesting };
 }
 
 /** Rewrites a direct edit as a suggestion; null if it cannot be one. */
@@ -300,4 +351,62 @@ function toSuggestion(state: EditorState, tr: Transaction, userId: string): Tran
   out.setSelection(TextSelection.near(out.doc.resolve(Math.min(cursor, out.doc.content.size))));
   if (tr.scrolledIntoView) out.scrollIntoView();
   return out;
+}
+
+/**
+ * A direct edit must not come out signed by someone else: text typed in the middle of
+ * another person's pending suggestion would take its mark, and read as their words. Their
+ * marks are taken off what the edit inserts. The exception is a paste or drop that only
+ * moves their suggestion as it reads, which stays a suggestion. (Undo and redo do not come
+ * here: they put back what was there.)
+ */
+function withoutOthersSuggestions(state: EditorState, tr: Transaction, userId: string): Transaction {
+  const others = (mark: { type: string; attrs?: { author_id?: unknown } }) =>
+    (mark.type === "insertion" || mark.type === "deletion") && mark.attrs?.author_id !== userId;
+  const inserts = tr.steps.some(
+    (step) =>
+      (step instanceof ReplaceStep || step instanceof ReplaceAroundStep) &&
+      hasMark(step.slice.content, (m) => isSuggestionMark(m) && m.attrs.author_id !== userId),
+  );
+  if (!inserts) return tr;
+  const moved = tr.getMeta("uiEvent") === "paste" || tr.getMeta("uiEvent") === "drop";
+  if (moved && checkStepsAllowed(state.doc, tr.steps, { id: userId, role: "editor" }) === null) return tr;
+
+  const strip = (json: unknown): unknown => {
+    if (Array.isArray(json)) return json.map(strip);
+    if (typeof json !== "object" || json === null) return json;
+    const node = { ...(json as Record<string, unknown>) };
+    if (Array.isArray(node.marks)) {
+      const kept = (node.marks as Array<{ type: string }>).filter((m) => !others(m));
+      if (kept.length > 0) node.marks = kept;
+      else delete node.marks;
+    }
+    if (Array.isArray(node.content)) node.content = strip(node.content);
+    return node;
+  };
+
+  const out = state.tr;
+  for (const step of tr.steps) {
+    const json = step.toJSON() as { slice?: { content?: unknown } };
+    const rewritten =
+      (step instanceof ReplaceStep || step instanceof ReplaceAroundStep) && json.slice?.content
+        ? Step.fromJSON(state.schema, { ...json, slice: { ...json.slice, content: strip(json.slice.content) } })
+        : step;
+    out.step(rewritten);
+  }
+  // Marks change no positions, so the selection and the rest carry over as they were.
+  out.setSelection(Selection.fromJSON(out.doc, tr.selection.toJSON()));
+  if (tr.storedMarksSet) out.setStoredMarks(tr.storedMarks?.filter((m) => !(isSuggestionMark(m) && m.attrs.author_id !== userId)) ?? null);
+  if (tr.scrolledIntoView) out.scrollIntoView();
+  for (const [key, value] of Object.entries((tr as unknown as { meta: Record<string, unknown> }).meta)) out.setMeta(key, value);
+  return out;
+}
+
+function hasMark(fragment: import("prosemirror-model").Fragment, test: (mark: import("prosemirror-model").Mark) => boolean): boolean {
+  let found = false;
+  fragment.descendants((node) => {
+    if (node.marks.some(test)) found = true;
+    return !found;
+  });
+  return found;
 }

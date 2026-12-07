@@ -2,7 +2,7 @@ import { canComment, isRole, type Kit, type Role } from "@entrelinha/schema";
 import type http from "node:http";
 import pg from "pg";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
-import { authenticate, type User } from "./auth.js";
+import { accessSubject, authenticate, effectiveRole, type User } from "./auth.js";
 import { Authority, NotFoundError, type StepRecord } from "./authority.js";
 import type { Pool } from "./db.js";
 import { isUuid } from "./http.js";
@@ -10,9 +10,10 @@ import { isUuid } from "./http.js";
 /*
  * WebSocket protocol (JSON messages):
  *
- *   client → server  join      { document_id, version? }   version: resume from there
- *   server → client  init      { doc, version, role, presence[] }
- *   client → server  steps     { version, steps[], client_id }
+ *   client → server  join      { document_id, client_id?, version? }   version: resume from there
+ *                                                           client_id: "<own user id>:<anything>"
+ *   server → client  init      { doc, version, role, presence[], client_id }   client_id: this connection's
+ *   client → server  steps     { version, steps[] }
  *   server → client  steps     { version, steps: [{ step, client_id, user_id }] }  version: before them
  *   server → client  rejected  { version }                 wait for the missing steps, then resend
  *   both             presence  { anchor, head } / { client_id, user, anchor, head }
@@ -94,13 +95,13 @@ export function createHub(
     }
   }
 
-  async function roleOf(documentId: string, userId: string): Promise<Role | undefined> {
+  async function roleOf(documentId: string, user: User): Promise<Role | undefined> {
     const { rows } = await pool.query<{ role: string }>(
       "SELECT role FROM document_members WHERE document_id = $1 AND user_id = $2",
-      [documentId, userId],
+      [documentId, accessSubject(user)],
     );
     const role = rows[0]?.role;
-    return isRole(role) ? role : undefined;
+    return isRole(role) ? effectiveRole(user, role) : undefined;
   }
 
   function publicPresence(peer: Peer) {
@@ -115,11 +116,18 @@ export function createHub(
   async function onJoin(peer: Peer, msg: Record<string, unknown>) {
     const documentId = msg.document_id;
     if (!isUuid(documentId) || peer.documentId) return send(peer, { type: "error", message: "bad join", fatal: true });
-    const role = await roleOf(documentId, peer.user.id);
+    const role = await roleOf(documentId, peer.user);
     if (!role) return send(peer, { type: "error", message: "no access to this document", fatal: true });
+    // Editors recognise their own steps by client id, so nobody may send steps under
+    // another person's: an id starts with its user's id, and is fixed for the connection.
+    const own = `${peer.user.id}:`;
+    const given = msg.client_id;
+    if (given !== undefined && (typeof given !== "string" || given.length > 128 || !given.startsWith(own))) {
+      return send(peer, { type: "error", message: "bad join: client_id must start with your user id", fatal: true });
+    }
     peer.documentId = documentId;
     peer.role = role;
-    peer.clientId = typeof msg.client_id === "string" ? msg.client_id.slice(0, 64) : crypto.randomUUID();
+    peer.clientId = given ?? own + crypto.randomUUID();
 
     let room = rooms.get(documentId);
     if (!room) {
@@ -134,19 +142,19 @@ export function createHub(
     if (typeof since === "number" && Number.isInteger(since) && since >= 0 && since <= version) {
       // Resuming: send only what the client missed, so its unconfirmed steps can rebase.
       const missed = await authority.stepsSince(documentId, since);
-      send(peer, { type: "resume", version: since, role, presence });
+      send(peer, { type: "resume", version: since, role, presence, client_id: peer.clientId });
       if (missed.length > 0) send(peer, stepsMessage(missed));
     } else {
       // The editor compares the extension list with its own: a mismatch means documents it
       // cannot show, or edits the server will refuse.
-      send(peer, { type: "init", doc: doc.toJSON(), version, role, presence, extensions: kit.extensions });
+      send(peer, { type: "init", doc: doc.toJSON(), version, role, presence, extensions: kit.extensions, client_id: peer.clientId });
     }
   }
 
   async function onSteps(peer: Peer, msg: Record<string, unknown>) {
     const documentId = peer.documentId;
     if (!documentId) return send(peer, { type: "error", message: "join first" });
-    const { version, steps, client_id } = msg;
+    const { version, steps } = msg;
     if (typeof version !== "number" || !Array.isArray(steps) || steps.length === 0 || steps.length > 1000) {
       return send(peer, { type: "error", message: "bad steps message" });
     }
@@ -154,15 +162,14 @@ export function createHub(
       return send(peer, { type: "error", message: "agents make suggestions through the API" });
     }
     // Roles can change while a document is open: check every time.
-    const role = await roleOf(documentId, peer.user.id);
+    const role = await roleOf(documentId, peer.user);
     if (!role || !canComment(role)) {
       peer.role = role;
       if (role) send(peer, { type: "role", role });
       return send(peer, { type: "error", message: "your role does not allow changes", fatal: !role, refused: true });
     }
     peer.role = role;
-    const clientId = typeof client_id === "string" ? client_id.slice(0, 64) : peer.clientId!;
-    const result = await authority.submit(documentId, { id: peer.user.id, role }, version, steps, clientId);
+    const result = await authority.submit(documentId, { id: peer.user.id, role }, version, steps, peer.clientId!);
     if (!result.ok) {
       if (result.reason === "version") send(peer, { type: "rejected", version: result.version });
       else send(peer, { type: "error", message: result.message, refused: true });
@@ -182,7 +189,7 @@ export function createHub(
     const room = rooms.get(documentId);
     if (!room) return;
     for (const peer of [...room]) {
-      const role = await roleOf(documentId, peer.user.id);
+      const role = await roleOf(documentId, peer.user);
       if (!role) {
         send(peer, { type: "error", message: "you no longer have access to this document", fatal: true });
         peer.socket.close();
@@ -203,7 +210,7 @@ export function createHub(
     broadcast(documentId, { type: "left", client_id: peer.clientId });
     if (room && room.size === 0) {
       rooms.delete(documentId);
-      void authority.release(documentId);
+      authority.release(documentId).catch((error: unknown) => console.error("closing a document failed:", error));
     }
   }
 
@@ -243,7 +250,11 @@ export function createHub(
     for (const documentId of rooms.keys()) onEvent({ kind: "members", documentId });
   });
   function onEvent(event: HubEvent) {
-    if (event.kind === "steps") void authority.catchUp(event.documentId);
+    // A failure here (the database was away) must not take the server down: the document
+    // catches up at the next notification, or when the next step is refused as out of date.
+    if (event.kind === "steps") {
+      authority.catchUp(event.documentId).catch((error: unknown) => console.error("catching up failed:", error));
+    }
     if (event.kind === "threads") broadcast(event.documentId, { type: "threads" });
     if (event.kind === "members") {
       recheckMembers(event.documentId).catch((error: unknown) => console.error("member recheck failed:", error));

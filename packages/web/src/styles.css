@@ -1521,11 +1521,73 @@ button.primary.danger:hover:not(:disabled) {
   flex: 1;
 }
 
+.members.pending li > span {
+  color: var(--muted);
+}
+
+/* The box to add someone, with the people it suggests listed right under it. */
+.people-picker {
+  position: relative;
+}
+
+.people-suggestions {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  margin: 0.25rem 0 0;
+  padding: 0.25rem;
+  list-style: none;
+  max-height: 16rem;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+}
+
+.people-suggestions li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  padding: 0.4rem 0.55rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.people-suggestions li:hover {
+  background: var(--soft);
+}
+
 .token {
   background: var(--soft);
   border-radius: 6px;
   padding: 0.75rem;
   margin-top: 0.5rem;
+}
+
+.assistant-state {
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 0.75rem;
+}
+
+.assistant-state .actions {
+  margin-top: 0;
+  flex: none;
+}
+
+.assistant-state button {
+  white-space: nowrap;
+}
+
+.token .meta {
+  margin: 0.6rem 0 0.15rem;
+}
+
+.token code.inline {
+  display: inline;
 }
 
 .token code,

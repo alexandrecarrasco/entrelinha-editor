@@ -1,5 +1,6 @@
 import type { Node as PMNode } from "prosemirror-model";
 import { Transform } from "prosemirror-transform";
+import { inlineFromMarkdown } from "./kit.js";
 import { newUuid } from "./uuid.js";
 import { suggestSteps, type SuggestionAuthor } from "./suggestions.js";
 
@@ -9,6 +10,11 @@ export interface TextEdit {
   find: string;
   /** What to put instead; empty to delete. */
   replace: string;
+  /**
+   * True when `replace` is Markdown (**bold**, *italic*, \`code\`, [links](https://…)): the whole
+   * of `find` is then replaced by the formatted text, instead of only the words that differ.
+   */
+  formatted?: boolean | undefined;
 }
 
 export interface EditsResult {
@@ -39,7 +45,7 @@ export function suggestEdits(doc: PMNode, edits: readonly TextEdit[], author: Su
       notFound.push(edit.find);
       continue;
     }
-    const { prefix, suffix } = commonEnds(edit.find, edit.replace);
+    const { prefix, suffix } = edit.formatted ? { prefix: 0, suffix: 0 } : commonEnds(edit.find, edit.replace);
     const from = range.from + prefix;
     const to = range.to - suffix;
     const replacement = edit.replace.slice(prefix, edit.replace.length - suffix);
@@ -50,7 +56,8 @@ export function suggestEdits(doc: PMNode, edits: readonly TextEdit[], author: Su
     const $from = out.doc.resolve(from);
     const around = from < to ? ($from.nodeAfter?.marks ?? $from.marks()) : $from.marks();
     const marks = around.filter((m) => !REVIEW_MARKS.has(m.type.name));
-    if (replacement) direct.replaceWith(from, to, out.doc.type.schema.text(replacement, marks));
+    if (edit.formatted && replacement) direct.replaceWith(from, to, inlineFromMarkdown(out.doc.type.schema, replacement, $from.parent.type));
+    else if (replacement) direct.replaceWith(from, to, out.doc.type.schema.text(replacement, marks));
     else direct.delete(from, to);
 
     const id = newId();
@@ -113,20 +120,22 @@ export function findText(doc: PMNode, needle: string): { from: number; to: numbe
   return found;
 }
 
-/** Lengths of the start and end two strings share, without overlapping. */
+/** A letter, digit or underscore in any script: "ç" and "é" are part of their word. */
+const isWordChar = (c: string | undefined) => c !== undefined && /[\p{L}\p{M}\p{N}_]/u.test(c);
 
+/** Lengths of the start and end two strings share, without overlapping. */
 export function commonEnds(a: string, b: string) {
   const max = Math.min(a.length, b.length);
   let prefix = 0;
   while (prefix < max && a[prefix] === b[prefix]) prefix++;
   // Keep whole words together: back up to the start of the word the change is in.
-  while (prefix > 0 && /\w/.test(a[prefix - 1]!) && (/\w/.test(a[prefix] ?? "") || /\w/.test(b[prefix] ?? ""))) prefix--;
+  while (prefix > 0 && isWordChar(a[prefix - 1]) && (isWordChar(a[prefix]) || isWordChar(b[prefix]))) prefix--;
   let suffix = 0;
   while (suffix < max - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
   while (
     suffix > 0 &&
-    /\w/.test(a[a.length - suffix]!) &&
-    (/\w/.test(a[a.length - 1 - suffix] ?? "") || /\w/.test(b[b.length - 1 - suffix] ?? ""))
+    isWordChar(a[a.length - suffix]) &&
+    (isWordChar(a[a.length - 1 - suffix]) || isWordChar(b[b.length - 1 - suffix]))
   )
     suffix--;
   return { prefix, suffix };

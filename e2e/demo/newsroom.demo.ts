@@ -165,7 +165,7 @@ test("newsroom", async ({ browser }) => {
   // --- Sharing -------------------------------------------------------------------------------
   await caption(a, ALICE, "She shares it: Bob can edit, Carol on the copy desk can comment.");
   await a.getByRole("button", { name: "Share" }).click();
-  const email = a.getByPlaceholder("Email of someone who has logged in");
+  const email = a.getByPlaceholder("Name or email");
   await email.fill("bob@example.com");
   await a.getByLabel("Role", { exact: true }).selectOption("editor");
   await a.getByRole("button", { name: "Add", exact: true }).click();

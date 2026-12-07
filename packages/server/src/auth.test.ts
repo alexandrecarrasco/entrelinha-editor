@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { emailFromClaims, safeReturnTo } from "./auth.js";
+import { emailFromClaims, loginErrorCode, safeReturnTo } from "./auth.js";
+
+describe("loginErrorCode", () => {
+  it("passes on the provider's code and nothing else", () => {
+    expect(loginErrorCode({ error: "access_denied", error_description: "AADSTS50105: <b>not assigned</b>" })).toBe("access_denied");
+    expect(loginErrorCode({ error: "<script>" })).toBe("failed");
+    expect(loginErrorCode(new Error("state mismatch"))).toBe("failed");
+    expect(loginErrorCode(null)).toBe("failed");
+  });
+});
 
 describe("safeReturnTo", () => {
   it("keeps paths on this site", () => {

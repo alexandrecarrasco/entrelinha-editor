@@ -84,6 +84,8 @@ Set these in a `.env` file next to `docker-compose.yml`:
 | `ENTRELINHA_PORT` | `8080` | Port for entrelinha (the local login provider uses 5556) |
 | `WELCOME_DOCUMENT` | `true` | Give each person a welcome document on first login |
 | `POSTGRES_PASSWORD` | `entrelinha` | Database password; set your own outside local testing |
+| `SESSION_DAYS` | `30` | How long a login lasts before the person has to log in again |
+| `UPLOAD_QUOTA_MB` | `1024` | How much each person's uploaded images may take on the server; `0` for no limit |
 | `PUBLIC_URL` | built from the host and port above | The full address people type, when it is HTTPS or a name |
 | `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` | unset | Log in with Microsoft Entra ID; see [Identity](#identity) |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | local Dex | Any other identity provider |
@@ -119,7 +121,7 @@ creates new accounts, and documents made under the old address are not visible t
 | 💬 **Comments** | Select text, comment, reply, resolve. Threads sit in the margin next to their words and stay attached while others edit around them. |
 | 🤖 **AI agents that only suggest** | An agent has its own identity and token. Its edits always arrive as suggestions signed with its name; the server refuses anything else. |
 | 🕰️ **History** | Name versions, compare any two (coloured by author), restore an old one. Restoring adds new steps: history is never cut. |
-| 🔐 **Roles** | Owner, editor, commenter, viewer, per document, checked on the server for every change. Login through any OpenID Connect provider. |
+| 🔐 **Roles** | Owner, editor, commenter, viewer, per document, checked on the server for every change. Share by picking people by name, even before their first login. Login through any OpenID Connect provider. |
 | 📤 **Export** | Markdown (suggestions kept as CriticMarkup), HTML, JSON. |
 | 🧩 **Extensions** | New blocks and marks plug in from outside; tables are the first. See [Build on it](#build-on-it). |
 
@@ -142,6 +144,41 @@ curl -X POST http://localhost:8080/api/documents/<document id>/suggestions \
 Each edit becomes one suggestion covering only the words that change. The reply lists
 the suggestion ids and any `find` text that was not in the document (status 207 when
 some were missing).
+
+**Revoke**, next to an agent in the Share dialog, ends it for good: its token stops working
+at once and it leaves every document. What it already suggested stays under its name.
+
+### Connect your own assistant (MCP)
+
+entrelinha is also a [Model Context Protocol](https://modelcontextprotocol.io) server, so
+Claude or any other assistant that speaks MCP can work on your documents. In the account
+menu (your avatar, top right), choose **Connect an AI assistant** and create a token. In
+Claude Code, for example:
+
+```sh
+claude mcp add --transport http entrelinha https://docs.example.org/api/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+The assistant then acts as your personal agent, named after you ("Ana Sousa · Agent"):
+
+- It sees the documents you can see, without being added to each one.
+- It can read, write and comment (`list_documents`, `read_document`, `suggest_content`,
+  `suggest_edits`, `list_comments`, `add_comment`, `reply_to_comment`). What it writes is
+  always a suggestion: `suggest_content` drafts new content from Markdown (headings, lists,
+  quotes, callouts, code, rules, tables, bold, italic, links), and `suggest_edits` changes
+  existing text or its formatting. Rejecting drafted content removes its words and leaves
+  the empty blocks to delete. Where you are a
+  viewer it can only read. It can never change text directly, share, restore or delete,
+  whatever your own role is.
+- Its token works for `SESSION_DAYS` after your last login, so someone who can no longer
+  log in loses their agent too. **Disconnect** in the same dialog ends it at once.
+
+The assistant must be able to reach entrelinha's address. An assistant running on your
+computer (Claude Code, a desktop app) reaches an address on your network; one running at
+its provider (a web chat) needs entrelinha on a public `https` address, and may ask for a
+login method (OAuth) that entrelinha does not offer yet. A named agent's token works at
+`/api/mcp` too, for the documents that agent was added to.
 
 ## How it works
 
@@ -190,6 +227,9 @@ use, connect your own.
 
 ### Microsoft Entra ID
 
+For a step-by-step walkthrough, including HTTPS and common errors, see
+[docs/entra-id.md](docs/entra-id.md).
+
 1. In the [Entra admin center](https://entra.microsoft.com), go to **App registrations >
    New registration**. Choose *Accounts in this organizational directory only*, and add a
    **Web** redirect URI: `http://localhost:8080/api/auth/callback` (or
@@ -213,12 +253,16 @@ Good to know:
 - `http://localhost` works only for a browser on the machine that runs entrelinha. For a
   team, serve entrelinha over HTTPS, set `PUBLIC_URL=https://<your address>` in `.env`, and
   register that address's redirect URI. Entra accepts plain `http` for `localhost` only.
-- People are found for sharing by their email, or by their sign-in name when the account
-  has no mailbox. They must have logged in once before a document can be shared with them.
+- In the Share dialog, typing a name or address suggests people who have logged in. With the
+  optional directory permission ([docs/entra-id.md](docs/entra-id.md#optional-pick-anyone-in-the-organisation)),
+  it suggests everyone in the directory too.
+- A document can be shared with someone who has never logged in: the share waits, and
+  becomes theirs at their first login. They are recognised by their email, or by their
+  sign-in name when the account has no mailbox.
 - The local test provider keeps running but is no longer used; you may delete the `dex`
   service from `docker-compose.yml`.
 - Blocking someone in Entra stops new logins. A session they already have stays valid
-  until it expires.
+  until it expires (`SESSION_DAYS`, 30 by default; lower it to shorten that wait).
 
 ### Any other OpenID Connect provider
 

@@ -4,4 +4,7 @@ dist/
 coverage/
 *.tsbuildinfo
 .env
+# This machine's own additions to the stack (a local HTTPS proxy, say) and notes
+docker-compose.override.yml
+CLAUDE.local.md
 e2e/screenshots/

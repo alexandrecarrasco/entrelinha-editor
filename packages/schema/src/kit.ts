@@ -1,5 +1,6 @@
 import { MarkdownSerializer, type MarkdownSerializerState } from "prosemirror-markdown";
-import { Schema, type MarkSpec, type NodeSpec, type Node as PMNode } from "prosemirror-model";
+import { Schema, type MarkSpec, type NodeSpec, type NodeType, type Node as PMNode } from "prosemirror-model";
+import { coreMarkdownReading, createMarkdownReader, type MarkdownReader, type MarkdownReading } from "./from-markdown.js";
 import { coreMarkdownMarks, coreMarkdownNodes } from "./markdown.js";
 import { coreMarks, coreNodes } from "./schema.js";
 import { checkCoreRules } from "./validate.js";
@@ -19,7 +20,12 @@ export interface Extension {
   nodes?: Record<string, NodeSpec>;
   marks?: Record<string, MarkSpec>;
   /** How each new node and mark is written in the Markdown export. Every one needs a writer. */
-  markdown?: { nodes?: Record<string, NodeWriter>; marks?: Record<string, MarkWriter> };
+  markdown?: {
+    nodes?: Record<string, NodeWriter>;
+    marks?: Record<string, MarkWriter>;
+    /** How its blocks are read back from Markdown (see from-markdown.ts). Without it they cannot be written as Markdown by agents. */
+    read?: MarkdownReading;
+  };
   /** Rules a content expression cannot state. Throw a RangeError naming the problem. */
   validate?: (doc: PMNode) => void;
 }
@@ -38,6 +44,7 @@ export interface Kit {
 interface Internals {
   validators: Array<(doc: PMNode) => void>;
   serializer: MarkdownSerializer;
+  reader: MarkdownReader;
 }
 
 const INTERNALS = "entrelinha.kit";
@@ -77,6 +84,7 @@ export function createKit(extensions: readonly Extension[] = []): Kit {
   const internals: Internals = {
     validators: extensions.flatMap((ext) => (ext.validate ? [ext.validate] : [])),
     serializer: new MarkdownSerializer(nodeWriters, markWriters),
+    reader: createMarkdownReader([coreMarkdownReading, ...extensions.flatMap((ext) => (ext.markdown?.read ? [ext.markdown.read] : []))]),
   };
   schema.cached[INTERNALS] = internals;
 
@@ -97,8 +105,9 @@ export function createKit(extensions: readonly Extension[] = []): Kit {
   };
 }
 
-function internalsOf(doc: PMNode): Internals {
-  const internals = doc.type.schema.cached[INTERNALS] as Internals | undefined;
+function internalsOf(doc: PMNode | Schema): Internals {
+  const schema = doc instanceof Schema ? doc : doc.type.schema;
+  const internals = schema.cached[INTERNALS] as Internals | undefined;
   if (!internals) throw new Error("document schema was not made by createKit");
   return internals;
 }
@@ -125,4 +134,17 @@ export function isValidDocument(doc: PMNode): boolean {
 /** The document as Markdown, with the writers of the kit it was made with. */
 export function toMarkdown(doc: PMNode): string {
   return internalsOf(doc).serializer.serialize(doc, { tightLists: true });
+}
+
+/**
+ * Blocks from Markdown, for a schema made by createKit. Throws a RangeError when the
+ * Markdown asks for something the document cannot hold.
+ */
+export function fromMarkdown(schema: Schema, markdown: string): PMNode[] {
+  return internalsOf(schema).reader.blocks(schema, markdown);
+}
+
+/** Text with its formatting (bold, italic, code, links) from Markdown, for inside a `parent` block. */
+export function inlineFromMarkdown(schema: Schema, markdown: string, parent: NodeType): PMNode[] {
+  return internalsOf(schema).reader.inline(schema, markdown, parent);
 }

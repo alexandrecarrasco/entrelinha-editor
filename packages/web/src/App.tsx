@@ -7,6 +7,16 @@ import { DocumentPage } from "./pages/DocumentPage.js";
 import { DocumentsPage } from "./pages/DocumentsPage.js";
 import { navigate, usePath } from "./router.js";
 
+/** Why a login did not work, from the code the server puts in `login_error`. */
+function loginError(): string | null {
+  const code = new URLSearchParams(location.search).get("login_error");
+  if (code === null) return null;
+  if (code === "access_denied") return "Login was cancelled, or your account is not allowed to use this site.";
+  if (code === "expired") return "Login took too long. Try again.";
+  if (code === "unavailable") return "The login service cannot be reached right now. Try again in a moment.";
+  return `Login did not work (${/^[a-z_]{1,40}$/.test(code) ? code : "failed"}). Try again; if it keeps happening, tell whoever runs this site.`;
+}
+
 type Session = { status: "loading" } | { status: "anonymous" } | { status: "error"; message: string } | { status: "in"; me: Me };
 
 export function App() {
@@ -30,7 +40,12 @@ export function App() {
           entre<span>l</span>inha
         </h1>
         <p className="tagline">Write together. Review everything. AI suggests, people decide.</p>
-        <a className="button primary large" href={loginUrl()}>
+        {loginError() && (
+          <p className="error" role="alert">
+            {loginError()}
+          </p>
+        )}
+        <a className="button primary large" href={loginUrl(location.search.includes("login_error") ? "/" : undefined)}>
           Log in
         </a>
       </main>

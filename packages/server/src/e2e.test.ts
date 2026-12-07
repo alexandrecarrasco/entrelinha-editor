@@ -92,17 +92,19 @@ class Editor {
   private inFlight = false;
   private early: any[] = [];
   private ready: Promise<void>;
-  readonly clientId = crypto.randomUUID();
+  /** Given by the server on joining: it starts with the user's id. */
+  clientId = "";
 
   constructor(browser: Browser, documentId: string) {
     const url = `${BASE!.replace(/^http/, "ws")}/api/ws`;
     this.socket = new WebSocket(url, { headers: { cookie: browser.cookieHeader(BASE!) } });
     this.ready = new Promise((resolve, reject) => {
-      this.socket.on("open", () => this.send({ type: "join", document_id: documentId, client_id: this.clientId }));
+      this.socket.on("open", () => this.send({ type: "join", document_id: documentId }));
       this.socket.on("error", reject);
       this.socket.on("message", (data) => {
         const msg = JSON.parse(data.toString());
         if (msg.type === "init") {
+          this.clientId = msg.client_id;
           this.state = EditorState.create({
             doc: schema.nodeFromJSON(msg.doc),
             plugins: [collab({ version: msg.version, clientID: this.clientId })],
@@ -162,7 +164,7 @@ class Editor {
     const sendable = sendableSteps(this.state);
     if (!sendable) return;
     this.inFlight = true;
-    this.send({ type: "steps", version: sendable.version, steps: sendable.steps.map((s) => s.toJSON()), client_id: this.clientId });
+    this.send({ type: "steps", version: sendable.version, steps: sendable.steps.map((s) => s.toJSON()) });
   }
 
   get pending() {

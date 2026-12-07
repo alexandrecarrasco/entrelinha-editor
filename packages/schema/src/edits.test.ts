@@ -9,6 +9,12 @@ const narrowed = (a: string, b: string) => {
 };
 
 describe("commonEnds", () => {
+  it("keeps words with accented letters whole", () => {
+    // "coração" to "corações": the whole word changes, not only what follows the "ç".
+    expect(commonEnds("o coração bate", "o corações bate")).toEqual({ prefix: 2, suffix: 5 });
+    expect(commonEnds("é fácil", "é difícil")).toEqual({ prefix: 2, suffix: 0 });
+  });
+
   it("narrows a replacement to the words that change", () => {
     expect(narrowed("words here", "phrases here")).toEqual(["words", "phrases"]);
     expect(narrowed("the cat sat", "the dog sat")).toEqual(["cat", "dog"]);

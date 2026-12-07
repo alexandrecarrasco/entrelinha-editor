@@ -1,4 +1,6 @@
-export { createKit, checkDocument, isValidDocument, toMarkdown, type Extension, type Kit } from "./kit.js";
+export { createKit, checkDocument, isValidDocument, toMarkdown, fromMarkdown, inlineFromMarkdown, type Extension, type Kit } from "./kit.js";
+export type { MarkdownReading, MarkdownTokenRule } from "./from-markdown.js";
+export { suggestContent, type ContentResult } from "./content.js";
 export { coreNodes, coreMarks, BLOCK_GROUP, assetUrl, isSafeHref, CALLOUT_KINDS, type CalloutKind, type Node } from "./schema.js";
 export * from "./suggestions.js";
 export * from "./permissions.js";

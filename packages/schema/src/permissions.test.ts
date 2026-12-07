@@ -53,7 +53,44 @@ describe("checkStepsAllowed", () => {
     expect(checkStepsAllowed(doc, [new Unknown()], { id: "u", role: "editor" })).toMatch(/unknown/);
   });
 
+  it("refuses new words under someone else's existing suggestion", () => {
+    const suggested = suggestSteps(doc, typing, { authorId: "other" })!.transform.doc;
+    const from = posOf(suggested, "x");
+    const theirs = suggested.nodeAt(from)!.marks;
+    // Typed next to it, and typed far from it: both would read as the other person's words.
+    for (const pos of [from + 1, suggested.content.size - 1]) {
+      const forged = new Transform(suggested).insert(pos, schema.text("y", theirs)).steps;
+      expect(checkStepsAllowed(suggested, forged, { id: "u", role: "owner" })).toMatch(/authored/);
+    }
+    // Marking text that is already there as their suggestion is refused too.
+    const marked = new Transform(suggested).addMark(posOf(suggested, "ello"), posOf(suggested, "ello") + 4, theirs[0]!).steps;
+    expect(checkStepsAllowed(suggested, marked, { id: "u", role: "owner" })).toMatch(/authored/);
+  });
+
+  it("lets a suggestion that was accepted come back as it read before", () => {
+    const suggested = suggestSteps(doc, typing, { authorId: "other" })!.transform.doc;
+    const from = posOf(suggested, "x");
+    const mark = suggested.nodeAt(from)!.marks[0]!;
+    const accepted = new Transform(suggested).removeMark(from, from + 1, mark).doc;
+    const undo = new Transform(accepted).addMark(from, from + 1, mark).steps;
+    const user = { id: "u", role: "owner" as const };
+    expect(checkStepsAllowed(accepted, undo, user)).toMatch(/authored/);
+    const key = JSON.stringify(["insertion", mark.attrs.suggestion_id, "other"]);
+    expect(checkStepsAllowed(accepted, undo, user, new Map([[key, new Set(["x"])]]))).toBeNull();
+    // More than it ever said is still refused.
+    const more = new Transform(accepted).addMark(from, from + 3, mark).steps;
+    expect(checkStepsAllowed(accepted, more, user, new Map([[key, new Set(["x"])]]))).toMatch(/authored/);
+  });
+
   it("allows moving someone else's existing suggestion", () => {
+    const suggested = suggestSteps(doc, typing, { authorId: "other" })!.transform.doc;
+    const from = posOf(suggested, "x");
+    const moved = new Transform(suggested);
+    moved.replace(suggested.content.size - 1, suggested.content.size - 1, suggested.slice(from, from + 1)).delete(from, from + 1);
+    expect(checkStepsAllowed(suggested, moved.steps, { id: "u", role: "owner" })).toBeNull();
+  });
+
+  it("allows copying someone else's existing suggestion", () => {
     const suggested = suggestSteps(doc, typing, { authorId: "other" })!.transform.doc;
     const from = posOf(suggested, "x");
     const slice = suggested.slice(from, from + 1);

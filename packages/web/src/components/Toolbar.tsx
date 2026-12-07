@@ -60,7 +60,7 @@ function keys(shortcut: string) {
 
 /** An extension's icon, drawn like the Lucide ones. */
 const ICON_TAGS = new Set(["path", "rect", "line", "circle", "polyline"]);
-function ExtensionIcon({ icon }: { icon: ToolbarIcon }) {
+export function ExtensionIcon({ icon }: { icon: ToolbarIcon }) {
   return (
     <svg
       width={ICON_SIZE}
@@ -86,7 +86,7 @@ function Glyph({ icon: Icon }: { icon: LucideIcon }) {
  * A toolbar button. Its accessible name is `label`, with the shortcut in brackets when there
  * is one; the tooltip shows both.
  */
-function Tool({
+export function Tool({
   command,
   active = false,
   label,

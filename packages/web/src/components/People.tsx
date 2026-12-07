@@ -1,4 +1,6 @@
-import { Bot, LogOut } from "lucide-react";
+import { Bot, LogOut, Monitor, Moon, Sun } from "lucide-react";
+import { useSyncExternalStore } from "react";
+import { currentTheme, setTheme, subscribeTheme } from "../theme.js";
 import { api, type Me } from "../api.js";
 import { userColor } from "./colors.js";
 import { Popover } from "./Popover.js";
@@ -65,6 +67,7 @@ export function AccountMenu({ me }: { me: Me }) {
             <strong>{me.display_name}</strong>
             {me.email && <span className="meta">{me.email}</span>}
           </div>
+          <ThemeChoice />
           <button
             type="button"
             role="menuitem"
@@ -79,5 +82,25 @@ export function AccountMenu({ me }: { me: Me }) {
         </div>
       )}
     </Popover>
+  );
+}
+
+const THEMES = [
+  { key: "system", label: "System", icon: Monitor },
+  { key: "light", label: "Light", icon: Sun },
+  { key: "dark", label: "Dark", icon: Moon },
+] as const;
+
+function ThemeChoice() {
+  const theme = useSyncExternalStore(subscribeTheme, currentTheme);
+  return (
+    <div className="theme-choice" role="group" aria-label="Appearance">
+      {THEMES.map((t) => (
+        <button key={t.key} type="button" className={theme === t.key ? "active" : ""} aria-pressed={theme === t.key} onClick={() => setTheme(t.key)}>
+          <t.icon size={15} strokeWidth={2} aria-hidden="true" />
+          {t.label}
+        </button>
+      ))}
+    </div>
   );
 }

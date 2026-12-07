@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, loginUrl, type Me } from "./api.js";
+import { AskDialog } from "./components/Ask.js";
 import { Notices } from "./components/Notices.js";
 import { AccountMenu } from "./components/People.js";
 import { DocumentPage } from "./pages/DocumentPage.js";
@@ -57,6 +58,7 @@ export function App() {
       )}
       {documentMatch ? <DocumentPage key={documentMatch[1]} documentId={documentMatch[1]!} me={session.me} /> : <DocumentsPage />}
       <Notices />
+      <AskDialog />
     </>
   );
 }

@@ -291,3 +291,95 @@ test("coming back from History keeps the editor, with the cursor in commented te
   await expect(page.locator(".editor p")).toHaveText("Commented words. Still typing.");
   expect(errors).toEqual([]);
 });
+
+test("the slash menu, the bar over a selection, in-page confirmations and deleting a document", async ({ browser }) => {
+  const page = await loginAs(browser, "alice@example.com");
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("dialog", () => errors.push("a browser dialog opened"));
+  await newDocument(page);
+  await page.locator(".doc-title").click();
+  await page.keyboard.type("Slash and bubble");
+  await page.keyboard.press("Enter");
+
+  // "/" offers blocks; typing narrows the list; Enter inserts.
+  await page.keyboard.type("/");
+  const menu = page.getByRole("listbox", { name: "Insert a block" });
+  await expect(menu.getByRole("option")).toHaveCount(10);
+  await page.keyboard.type("head");
+  await expect(menu.getByRole("option")).toHaveCount(3);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveCount(0);
+  await page.keyboard.type("A section");
+  await expect(page.locator(".editor h2")).toHaveText("A section");
+
+  // Escape keeps the slash as text.
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await page.keyboard.type("5 is a fraction");
+  await expect(page.locator(".editor > p")).toHaveText("/5 is a fraction");
+
+  // An extension's block is offered too. Near the bottom of the window the menu opens
+  // upwards, and stays whole inside the window.
+  await page.keyboard.press("Enter");
+  for (let i = 0; i < 12; i++) await page.keyboard.press("Enter");
+  await page.keyboard.type("/");
+  await expect(menu.getByRole("option")).toHaveCount(10);
+  const box = (await menu.boundingBox())!;
+  expect(box.height).toBeGreaterThan(200);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  await page.keyboard.type("table");
+  await expect(menu.getByRole("option")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".editor table")).toHaveCount(1);
+
+  // Selected text gets a floating bar.
+  const para = page.locator(".editor > p", { hasText: "fraction" });
+  await para.click();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  const bubble = page.getByRole("toolbar", { name: "Selection" });
+  await bubble.getByRole("button", { name: "Bold selection" }).click();
+  await expect(para.locator("strong")).toHaveText("/5 is a fraction");
+  await bubble.getByRole("button", { name: "Add comment" }).click();
+  await expect(bubble).toHaveCount(0);
+  await page.locator(".card.new textarea").fill("From the bubble");
+  await page.locator(".card.new").getByRole("button", { name: "Comment" }).click();
+  await expect(page.locator(".card.thread")).toContainText("From the bubble");
+
+  // Reject all asks inside the page; Cancel changes nothing.
+  await page.getByRole("button", { name: "Suggesting" }).click();
+  await page.locator(".editor h2").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" more");
+  await expect(page.locator(".editor ins")).toHaveText(" more");
+  await page.getByRole("button", { name: "Reject all" }).click();
+  const question = page.getByRole("alertdialog");
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator(".editor ins")).toHaveCount(1);
+  await page.getByRole("button", { name: "Reject all" }).click();
+  await question.getByRole("button", { name: "Reject all" }).click();
+  await expect(page.locator(".editor ins")).toHaveCount(0);
+  await expect(page.locator(".editor h2")).toHaveText("A section");
+
+  // The owner deletes the document from the list.
+  await page.getByRole("link", { name: "Back to documents" }).click();
+  const rows = page.locator(".document-list li", { hasText: "Slash and bubble" });
+  await expect(rows.first()).toBeVisible();
+  // More than one only if an earlier run stopped half way.
+  for (let left = await rows.count(); left > 0; left--) {
+    await rows.first().hover();
+    await rows.first().getByRole("button", { name: "Delete Slash and bubble" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+    await expect(rows).toHaveCount(left - 1);
+  }
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Documents" })).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

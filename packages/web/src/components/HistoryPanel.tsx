@@ -5,6 +5,7 @@ import { Step, StepMap } from "prosemirror-transform";
 import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, type NamedVersion } from "../api.js";
+import { ask } from "../ask.js";
 import { userColor } from "./colors.js";
 import { kit } from "../extensions.js";
 import { shortTime } from "./Margin.js";
@@ -89,7 +90,12 @@ export function HistoryPanel(props: Props) {
   }
 
   async function restore(version: number) {
-    if (!confirm(`Restore the document to version ${version}? This adds a new change; nothing is erased.`)) return;
+    const yes = await ask({
+      title: `Restore version ${version}?`,
+      body: "The document goes back to how it was then. This is added as a new change: nothing is erased, and you can restore the current version later.",
+      confirm: "Restore",
+    });
+    if (!yes) return;
     setBusy(true);
     try {
       await api(`/api/documents/${props.documentId}/restore`, { method: "POST", json: { version } });
@@ -215,6 +221,7 @@ function DiffView({ comparison }: { comparison: Comparison }) {
     const view = new EditorView(host.current, {
       state: EditorState.create({ doc: after }),
       editable: () => false,
+      attributes: { class: "editor" },
       decorations: (state) => DecorationSet.create(state.doc, decorations),
     });
     return () => view.destroy();

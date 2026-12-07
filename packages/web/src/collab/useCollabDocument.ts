@@ -10,6 +10,7 @@ import type { Role } from "../api.js";
 import { notify } from "../notify.js";
 import { EDITOR_EXTENSIONS, kit } from "../extensions.js";
 import { editorInputRules, editorKeymap } from "../editor/commands.js";
+import { slashMenuPlugin } from "../editor/slashMenu.js";
 import { activeThreadPlugin, pendingCommentPlugin, presenceKey, presencePlugin, selectionSyncPlugin } from "../editor/plugins.js";
 import { CollabConnection, type ConnectionStatus, type RemotePresence, type StepsMessage } from "./connection.js";
 
@@ -156,6 +157,7 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
             doc,
             plugins: [
               reactKeys(),
+              slashMenuPlugin(),
               selectionSyncPlugin(),
               collab({ version, clientID: clientId }),
               history(),

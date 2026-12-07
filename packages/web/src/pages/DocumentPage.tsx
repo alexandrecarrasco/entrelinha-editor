@@ -3,11 +3,14 @@ import { canEdit, findSuggestionRanges, resolveSuggestions } from "@entrelinha/s
 import { getVersion } from "prosemirror-collab";
 import { DOMSerializer } from "prosemirror-model";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ask } from "../ask.js";
 import { api, type DocumentInfo, type Me, type Thread } from "../api.js";
 import { DIRECT, duringReactWork, useCollabDocument } from "../collab/useCollabDocument.js";
 import { HistoryPanel } from "../components/HistoryPanel.js";
 import { Margin, type PendingComment } from "../components/Margin.js";
+import { SelectionBubble } from "../components/SelectionBubble.js";
 import { ShareDialog } from "../components/ShareDialog.js";
+import { SlashMenu } from "../components/SlashMenu.js";
 import { AccountMenu, Avatar, type Person } from "../components/People.js";
 import { Popover } from "../components/Popover.js";
 import { CommentOnlyToolbar, Toolbar } from "../components/Toolbar.js";
@@ -187,6 +190,12 @@ export function DocumentPage({ documentId, me }: { documentId: string; me: Me })
               <div className="paper">
                 <ProseMirrorDoc />
                 <ThreadFollower />
+                {editable && !doc.suggesting && <SlashMenu />}
+                {canComment && !pending && (
+                  <SelectionBubble canFormat={editable}>
+                    <CommentButton onComment={setPending} compact />
+                  </SelectionBubble>
+                )}
               </div>
               <div className="margin-column">
                 <label className="meta show-resolved">
@@ -222,7 +231,7 @@ export function DocumentPage({ documentId, me }: { documentId: string; me: Me })
   );
 }
 
-function CommentButton({ onComment }: { onComment: (range: PendingComment) => void }) {
+function CommentButton({ onComment, compact = false }: { onComment: (range: PendingComment) => void; compact?: boolean }) {
   const state = useEditorState();
   const start = useEditorEventCallback((view) => {
     if (!view || view.state.selection.empty) return;
@@ -237,10 +246,11 @@ function CommentButton({ onComment }: { onComment: (range: PendingComment) => vo
       disabled={!state || state.selection.empty}
       onMouseDown={(e) => e.preventDefault()}
       onClick={start}
-      data-tip={state?.selection.empty ? "Select text to comment" : "Comment on the selection"}
+      aria-label={compact ? "Add comment" : undefined}
+      data-tip={compact ? undefined : state?.selection.empty ? "Select text to comment" : "Comment on the selection"}
     >
-      <MessageSquarePlus size={18} strokeWidth={2} aria-hidden="true" />
-      <span>Comment</span>
+      <MessageSquarePlus size={compact ? 16 : 18} strokeWidth={2} aria-hidden="true" />
+      <span aria-hidden={compact}>Comment</span>
     </button>
   );
 }
@@ -263,23 +273,32 @@ function ThreadFollower() {
 }
 
 function ResolveAll({ count }: { count: number }) {
-  const run = useEditorEventCallback((view, action: "accept" | "reject") => {
+  const apply = useEditorEventCallback((view, action: "accept" | "reject") => {
     if (!view) return;
-    if (!confirm(`${action === "accept" ? "Accept" : "Reject"} ${count === 1 ? "the suggestion" : `all ${count} suggestions`}?`)) return;
     const resolved = resolveSuggestions(view.state.doc, action);
     const tr = view.state.tr.setMeta(DIRECT, true);
     for (const step of resolved.steps) tr.step(step);
     view.dispatch(tr);
   });
+  async function run(action: "accept" | "reject") {
+    const what = count === 1 ? "the suggestion" : `all ${count} suggestions`;
+    const yes = await ask({
+      title: `${action === "accept" ? "Accept" : "Reject"} ${what}?`,
+      body: action === "accept" ? "The suggested text becomes part of the document." : "The suggested changes are discarded.",
+      confirm: action === "accept" ? "Accept all" : "Reject all",
+      danger: action === "reject",
+    });
+    if (yes) apply(action);
+  }
   return (
     <div className="resolve-all">
       <span className="count">
         {count} {count === 1 ? "suggestion" : "suggestions"}
       </span>
-      <button type="button" className="tool" aria-label="Accept all" data-tip="Accept all" onClick={() => run("accept")}>
+      <button type="button" className="tool" aria-label="Accept all" data-tip="Accept all" onClick={() => void run("accept")}>
         <Check size={18} strokeWidth={2.2} aria-hidden="true" />
       </button>
-      <button type="button" className="tool" aria-label="Reject all" data-tip="Reject all" onClick={() => run("reject")}>
+      <button type="button" className="tool" aria-label="Reject all" data-tip="Reject all" onClick={() => void run("reject")}>
         <X size={18} strokeWidth={2.2} aria-hidden="true" />
       </button>
     </div>

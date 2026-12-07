@@ -32,7 +32,22 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
   const publicUrl = (env.PUBLIC_URL || `http://localhost:${port}`).replace(/\/$/, "");
 
   let oidc: Config["oidc"];
-  if (env.OIDC_ISSUER) {
+  if (env.ENTRA_TENANT_ID) {
+    // Microsoft Entra ID in three values; the rest follows from the tenant.
+    const tenant = env.ENTRA_TENANT_ID.trim().toLowerCase();
+    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(tenant)) {
+      throw new Error("ENTRA_TENANT_ID must be the tenant's ID (a GUID like 11111111-2222-3333-4444-555555555555), not its name");
+    }
+    if (!env.ENTRA_CLIENT_ID || !env.ENTRA_CLIENT_SECRET) {
+      throw new Error("ENTRA_TENANT_ID needs ENTRA_CLIENT_ID and ENTRA_CLIENT_SECRET");
+    }
+    oidc = {
+      issuer: `https://login.microsoftonline.com/${tenant}/v2.0`,
+      clientId: env.ENTRA_CLIENT_ID.trim(),
+      clientSecret: env.ENTRA_CLIENT_SECRET.trim(),
+      internalUrl: undefined,
+    };
+  } else if (env.OIDC_ISSUER) {
     if (!env.OIDC_CLIENT_ID || !env.OIDC_CLIENT_SECRET) {
       throw new Error("OIDC_ISSUER needs OIDC_CLIENT_ID and OIDC_CLIENT_SECRET");
     }

@@ -37,7 +37,8 @@ services:
     build: .
     environment:
       DATABASE_URL: postgres://entrelinha:${POSTGRES_PASSWORD:-entrelinha}@db:5432/entrelinha
-      PUBLIC_URL: http://${ENTRELINHA_HOST:-localhost}:${ENTRELINHA_PORT:-8080}
+      # Set PUBLIC_URL yourself when people reach entrelinha through HTTPS or another name.
+      PUBLIC_URL: ${PUBLIC_URL:-http://${ENTRELINHA_HOST:-localhost}:${ENTRELINHA_PORT:-8080}}
       ASSETS_DIR: /data/assets
       # Each person's first login creates a document that shows what entrelinha does.
       WELCOME_DOCUMENT: ${WELCOME_DOCUMENT:-true}
@@ -46,6 +47,10 @@ services:
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-entrelinha-local-secret}
       # Browsers reach Dex on ENTRELINHA_HOST:5556; inside the compose network it is dex:5556.
       OIDC_INTERNAL_URL: ${OIDC_INTERNAL_URL:-http://dex:5556/dex}
+      # Microsoft Entra ID: these three replace everything OIDC_* above (see the README).
+      ENTRA_TENANT_ID: ${ENTRA_TENANT_ID:-}
+      ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID:-}
+      ENTRA_CLIENT_SECRET: ${ENTRA_CLIENT_SECRET:-}
     volumes:
       - assets:/data/assets
     ports:

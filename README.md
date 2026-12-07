@@ -84,7 +84,9 @@ Set these in a `.env` file next to `docker-compose.yml`:
 | `ENTRELINHA_PORT` | `8080` | Port for entrelinha (the local login provider uses 5556) |
 | `WELCOME_DOCUMENT` | `true` | Give each person a welcome document on first login |
 | `POSTGRES_PASSWORD` | `entrelinha` | Database password; set your own outside local testing |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | local Dex | Identity provider |
+| `PUBLIC_URL` | built from the host and port above | The full address people type, when it is HTTPS or a name |
+| `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` | unset | Log in with Microsoft Entra ID; see [Identity](#identity) |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | local Dex | Any other identity provider |
 | `OIDC_INTERNAL_URL` | `http://dex:5556/dex` | Where the server reaches the provider, if not at the issuer URL |
 
 ### Opening it to your local network
@@ -183,16 +185,64 @@ agent using only the packages. Experimental: these APIs will change.
 
 ## Identity
 
-entrelinha speaks OpenID Connect (authorization code with PKCE) to any provider. Register
-a client whose redirect URI is `<your address>/api/auth/callback`, then set
-`PUBLIC_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` on the `app`
-service and remove the `dex` service.
+Out of the box, entrelinha logs people in through a local test provider (Dex). For real
+use, connect your own.
+
+### Microsoft Entra ID
+
+1. In the [Entra admin center](https://entra.microsoft.com), go to **App registrations >
+   New registration**. Choose *Accounts in this organizational directory only*, and add a
+   **Web** redirect URI: `http://localhost:8080/api/auth/callback` (or
+   `https://<your address>/api/auth/callback`).
+2. Under **Certificates & secrets**, create a client secret.
+3. Put three lines in `.env`, next to `docker-compose.yml`, and run `docker compose up -d`:
+
+   ```sh
+   ENTRA_TENANT_ID=<Directory (tenant) ID>
+   ENTRA_CLIENT_ID=<Application (client) ID>
+   ENTRA_CLIENT_SECRET=<the secret's value>
+   ```
+
+That is all: no optional claims or extra permissions to set up. Anyone in your directory
+can now log in, and their account is created on first login. To let in only some people,
+open **Enterprise apps > your app > Properties**, set *Assignment required* to *Yes*, and
+pick them under *Users and groups*.
+
+Good to know:
+
+- `http://localhost` works only for a browser on the machine that runs entrelinha. For a
+  team, serve entrelinha over HTTPS, set `PUBLIC_URL=https://<your address>` in `.env`, and
+  register that address's redirect URI. Entra accepts plain `http` for `localhost` only.
+- People are found for sharing by their email, or by their sign-in name when the account
+  has no mailbox. They must have logged in once before a document can be shared with them.
+- The local test provider keeps running but is no longer used; you may delete the `dex`
+  service from `docker-compose.yml`.
+- Blocking someone in Entra stops new logins. A session they already have stays valid
+  until it expires.
+
+### Any other OpenID Connect provider
+
+Register a client whose redirect URI is `<your address>/api/auth/callback` (authorization
+code with PKCE), then set in `.env`:
+
+```sh
+PUBLIC_URL=https://<your address>
+OIDC_ISSUER=<the provider's issuer URL>
+OIDC_CLIENT_ID=<client id>
+OIDC_CLIENT_SECRET=<client secret>
+OIDC_INTERNAL_URL=<the same issuer URL>
+```
+
+### Rules that always apply
 
 - `PUBLIC_URL` must be the address people type: live connections from any other page are
   refused.
-- Sharing by email finds people only through an email the provider marks as verified
-  (`email_verified`), among accounts of the current provider. If two accounts still share an
-  email, sharing asks for it to be resolved instead of guessing.
+- Sharing by email looks only among accounts of the current provider, and only at an
+  address something vouches for: the provider's `email_verified`, Microsoft's `xms_edov`,
+  or the provider being a single organisation's Entra ID directory. If two accounts still
+  share an email, sharing asks for it to be resolved instead of guessing.
+- Accounts belong to a provider: after switching provider, people get new accounts, and
+  documents made under the old one are not visible to them.
 
 ## Develop
 

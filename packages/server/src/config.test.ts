@@ -31,6 +31,34 @@ describe("readConfig", () => {
     expect(() => readConfig({ DATABASE_URL: "postgres://x", OIDC_ISSUER: "http://idp" })).toThrow(/OIDC_CLIENT_ID/);
   });
 
+  it("sets up Microsoft Entra ID from the tenant, ahead of any other provider settings", () => {
+    const config = readConfig({
+      DATABASE_URL: "postgres://x",
+      ENTRA_TENANT_ID: " 11111111-2222-3333-4444-55555555AAAA ",
+      ENTRA_CLIENT_ID: "client",
+      ENTRA_CLIENT_SECRET: "secret",
+      OIDC_ISSUER: "http://localhost:5556/dex",
+      OIDC_CLIENT_ID: "entrelinha",
+      OIDC_CLIENT_SECRET: "s",
+      OIDC_INTERNAL_URL: "http://dex:5556/dex",
+    });
+    expect(config.oidc).toEqual({
+      issuer: "https://login.microsoftonline.com/11111111-2222-3333-4444-55555555aaaa/v2.0",
+      clientId: "client",
+      clientSecret: "secret",
+      internalUrl: undefined,
+    });
+  });
+
+  it("refuses an Entra tenant given by name, or without client credentials", () => {
+    const base = { DATABASE_URL: "postgres://x", ENTRA_CLIENT_ID: "c", ENTRA_CLIENT_SECRET: "s" };
+    expect(() => readConfig({ ...base, ENTRA_TENANT_ID: "common" })).toThrow(/ENTRA_TENANT_ID/);
+    expect(() => readConfig({ ...base, ENTRA_TENANT_ID: "example.onmicrosoft.com" })).toThrow(/ENTRA_TENANT_ID/);
+    expect(() => readConfig({ DATABASE_URL: "postgres://x", ENTRA_TENANT_ID: "11111111-2222-3333-4444-555555555555" })).toThrow(
+      /ENTRA_CLIENT_ID/,
+    );
+  });
+
   it("refuses a port that is not a number", () => {
     expect(() => readConfig({ DATABASE_URL: "postgres://x", PORT: "abc" })).toThrow(/PORT/);
   });

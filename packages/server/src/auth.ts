@@ -147,8 +147,7 @@ export class OidcLogin {
     const claims = tokens.claims();
     if (!claims) throw new HttpError(502, "login_failed", "provider returned no ID token");
 
-    // Sharing finds people by email, so keep only an address the provider has verified.
-    const email = typeof claims.email === "string" && claims.email_verified === true ? claims.email : null;
+    const email = emailFromClaims(claims);
     const name =
       (typeof claims.name === "string" && claims.name) ||
       (typeof claims.preferred_username === "string" && claims.preferred_username) ||
@@ -181,6 +180,33 @@ export class OidcLogin {
   private get redirectUri() {
     return new URL("/api/auth/callback", this.config.publicUrl).href;
   }
+}
+
+/** Microsoft's own tenant for personal accounts: not an organisation's directory. */
+const MICROSOFT_CONSUMER_TENANT = "9188040d-6c67-4c5b-b112-36a304b66dad";
+
+/** Whether the issuer is one organisation's Microsoft Entra ID directory (not the shared sign-in). */
+function isEntraTenant(issuer: unknown): boolean {
+  const match = typeof issuer === "string" && /^https:\/\/login\.microsoftonline\.com\/([0-9a-f-]{36})\/v2\.0$/i.exec(issuer);
+  return Boolean(match) && (match as RegExpExecArray)[1]!.toLowerCase() !== MICROSOFT_CONSUMER_TENANT;
+}
+
+const looksLikeEmail = (value: unknown): value is string => typeof value === "string" && /^[^@\s]+@[^@\s]+$/.test(value);
+
+/**
+ * The address others can find this person by when sharing, or null.
+ *
+ * Sharing looks people up by email, so an address is kept only when something vouches for
+ * it: the standard `email_verified`, Microsoft's `xms_edov` (the domain owner is verified),
+ * or the issuer being one organisation's Entra ID directory. In that last case the
+ * directory's administrator sets every address, and sharing never looks outside the
+ * current issuer, so the sign-in name stands in when the account has no mailbox.
+ */
+export function emailFromClaims(claims: Record<string, unknown>): string | null {
+  const email = looksLikeEmail(claims.email) ? claims.email : null;
+  if (email && (claims.email_verified === true || claims.xms_edov === true)) return email;
+  if (isEntraTenant(claims.iss)) return email ?? (looksLikeEmail(claims.preferred_username) ? claims.preferred_username : null);
+  return null;
 }
 
 /**

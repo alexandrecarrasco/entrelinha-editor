@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { safeReturnTo } from "./auth.js";
+import { emailFromClaims, safeReturnTo } from "./auth.js";
 
 describe("safeReturnTo", () => {
   it("keeps paths on this site", () => {
@@ -17,5 +17,36 @@ describe("safeReturnTo", () => {
     "",
   ])("sends %j home instead", (value) => {
     expect(safeReturnTo(value)).toBe("/");
+  });
+});
+
+describe("emailFromClaims", () => {
+  const entra = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0";
+
+  it("keeps an address the provider says is verified", () => {
+    expect(emailFromClaims({ iss: "http://idp", email: "a@example.com", email_verified: true })).toBe("a@example.com");
+    expect(emailFromClaims({ iss: "http://idp", email: "a@example.com", xms_edov: true })).toBe("a@example.com");
+  });
+
+  it("drops an address nobody vouches for", () => {
+    expect(emailFromClaims({ iss: "http://idp", email: "a@example.com" })).toBeNull();
+    expect(emailFromClaims({ iss: "http://idp", email: "a@example.com", email_verified: "true" })).toBeNull();
+    expect(emailFromClaims({ iss: "http://idp", preferred_username: "a@example.com" })).toBeNull();
+    expect(emailFromClaims({ iss: "http://idp", email: "not an address", email_verified: true })).toBeNull();
+  });
+
+  it("trusts one organisation's Entra ID directory, with the sign-in name as a fallback", () => {
+    expect(emailFromClaims({ iss: entra, email: "a@example.com", preferred_username: "a.b@example.com" })).toBe("a@example.com");
+    expect(emailFromClaims({ iss: entra, preferred_username: "a.b@example.com" })).toBe("a.b@example.com");
+    expect(emailFromClaims({ iss: entra, preferred_username: "+351900000000" })).toBeNull();
+    expect(emailFromClaims({ iss: entra })).toBeNull();
+  });
+
+  it("does not extend that trust to personal Microsoft accounts or look-alike issuers", () => {
+    const consumer = "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0";
+    expect(emailFromClaims({ iss: consumer, email: "a@example.com" })).toBeNull();
+    expect(emailFromClaims({ iss: "https://login.microsoftonline.com/common/v2.0", email: "a@example.com" })).toBeNull();
+    expect(emailFromClaims({ iss: `https://evil.example/${entra}`, email: "a@example.com" })).toBeNull();
+    expect(emailFromClaims({ iss: entra.replace("https://login.", "https://xlogin."), email: "a@example.com" })).toBeNull();
   });
 });

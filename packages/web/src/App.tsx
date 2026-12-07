@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, loginUrl, type Me } from "./api.js";
+import { Notices } from "./components/Notices.js";
+import { AccountMenu } from "./components/People.js";
 import { DocumentPage } from "./pages/DocumentPage.js";
 import { DocumentsPage } from "./pages/DocumentsPage.js";
 import { navigate, usePath } from "./router.js";
@@ -23,9 +25,11 @@ export function App() {
   if (session.status === "anonymous") {
     return (
       <main className="login">
-        <h1>entrelinha</h1>
-        <p>Collaborative documents with review at the centre.</p>
-        <a className="button primary" href={loginUrl()}>
+        <h1 className="brand">
+          entre<span>l</span>inha
+        </h1>
+        <p className="tagline">Write together. Review everything. AI suggests, people decide.</p>
+        <a className="button primary large" href={loginUrl()}>
           Log in
         </a>
       </main>
@@ -35,27 +39,24 @@ export function App() {
   const documentMatch = /^\/d\/([0-9a-f-]{36})$/.exec(path);
   return (
     <>
-      <nav className="appbar">
-        <a
-          href="/"
-          className="brand"
-          onClick={(e) => {
-            e.preventDefault();
-            navigate("/");
-          }}
-        >
-          entrelinha
-        </a>
-        <span className="spacer" />
-        <span className="meta">{session.me.display_name}</span>
-        <button
-          type="button"
-          onClick={() => void api("/api/auth/logout", { method: "POST" }).then(() => location.assign("/"))}
-        >
-          Log out
-        </button>
-      </nav>
+      {!documentMatch && (
+        <nav className="appbar">
+          <a
+            href="/"
+            className="brand"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/");
+            }}
+          >
+            entre<span>l</span>inha
+          </a>
+          <span className="spacer" />
+          <AccountMenu me={session.me} />
+        </nav>
+      )}
       {documentMatch ? <DocumentPage key={documentMatch[1]} documentId={documentMatch[1]!} me={session.me} /> : <DocumentsPage />}
+      <Notices />
     </>
   );
 }

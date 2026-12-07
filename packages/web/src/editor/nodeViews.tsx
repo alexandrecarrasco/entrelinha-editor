@@ -6,7 +6,8 @@ import {
   type NodeViewComponentProps,
 } from "@handlewithcare/react-prosemirror";
 import { assetUrl, CALLOUT_KINDS, type CalloutKind } from "@entrelinha/schema";
-import { createContext, useContext, type ChangeEvent } from "react";
+import { Info, OctagonAlert, TriangleAlert, type LucideIcon } from "lucide-react";
+import { createContext, useContext } from "react";
 
 /** Whether the person may change block settings (language, callout kind, captions). */
 export const EditableContext = createContext(true);
@@ -30,26 +31,29 @@ function useOwnControls() {
   });
 }
 
+const KIND_ICONS: Record<string, LucideIcon> = { info: Info, warning: TriangleAlert, danger: OctagonAlert };
+const KIND_LABELS: Record<string, string> = { info: "Note", warning: "Warning", danger: "Danger" };
+
 export function Callout({ children, nodeProps, ref, ...props }: NodeViewComponentProps) {
   const editable = useContext(EditableContext);
   const setAttrs = useSetAttrs(nodeProps.getPos);
   useOwnControls();
   const kind = nodeProps.node.attrs.kind as CalloutKind;
+  const KindIcon = KIND_ICONS[kind] ?? Info;
   return (
     <aside {...props} ref={ref} className={`callout callout-${kind}`} data-kind={kind}>
       <div className="callout-controls" contentEditable={false} data-controls>
-        <select
-          aria-label="Callout kind"
-          value={kind}
+        <button
+          type="button"
+          className="callout-kind"
+          aria-label={`Callout kind: ${kind}${editable ? " (click to change)" : ""}`}
+          title={editable ? `${KIND_LABELS[kind]}: click to change` : KIND_LABELS[kind]}
           disabled={!editable}
-          onChange={(e: ChangeEvent<HTMLSelectElement>) => setAttrs({ kind: e.target.value })}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setAttrs({ kind: CALLOUT_KINDS[(CALLOUT_KINDS.indexOf(kind) + 1) % CALLOUT_KINDS.length] })}
         >
-          {CALLOUT_KINDS.map((k) => (
-            <option key={k} value={k}>
-              {k}
-            </option>
-          ))}
-        </select>
+          <KindIcon size={18} strokeWidth={2.2} aria-hidden="true" />
+        </button>
       </div>
       <div className="callout-body" ref={nodeProps.contentDOMRef}>
         {children}

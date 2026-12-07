@@ -24,8 +24,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { Command, EditorState } from "prosemirror-state";
-import { createElement, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createElement, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "../api.js";
+import { notify } from "../notify.js";
+import { Popover } from "./Popover.js";
 import { EDITOR_EXTENSIONS, kit } from "../extensions.js";
 import {
   blockActive,
@@ -118,70 +120,6 @@ function Tool({
     >
       {children}
     </button>
-  );
-}
-
-/** A button that opens a panel below it; closes on Escape, outside clicks, or `close()`. */
-function Popover({
-  label,
-  tip,
-  className = "",
-  disabled,
-  active,
-  button,
-  children,
-}: {
-  label: string;
-  tip?: string;
-  className?: string;
-  disabled?: boolean;
-  active?: boolean;
-  button: ReactNode;
-  children: (close: () => void) => ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const id = useId();
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-  useEffect(() => {
-    if (disabled) setOpen(false);
-  }, [disabled]);
-  return (
-    <div className="popover-anchor" ref={root}>
-      <button
-        type="button"
-        className={`tool ${className} ${active || open ? "active" : ""}`}
-        aria-label={label}
-        aria-haspopup="true"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        data-tip={open ? undefined : tip}
-        disabled={disabled}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => setOpen(!open)}
-      >
-        {button}
-      </button>
-      {open && (
-        <div className="popover" id={id}>
-          {children(() => setOpen(false))}
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -353,7 +291,7 @@ function ImageTool() {
       const { id } = await api<{ id: string }>("/api/assets", { method: "POST", body: file, headers: { "content-type": file.type } });
       insertImage(id, file.name.replace(/\.\w+$/, ""))(view.state, view.dispatch);
     } catch (error) {
-      alert(`Upload failed: ${(error as Error).message}`);
+      notify(`Upload failed: ${(error as Error).message}`, "error");
     }
   });
   return (

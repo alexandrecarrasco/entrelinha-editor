@@ -2,6 +2,9 @@ import { useEditorEffect, useEditorEventCallback, useEditorState } from "@handle
 import { listSuggestions, newUuid, resolveSuggestions } from "@entrelinha/schema";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, type Thread } from "../api.js";
+import { notify } from "../notify.js";
+import { Avatar, type Person } from "./People.js";
+import { ArrowRight, Check, CornerDownLeft, X } from "lucide-react";
 import { DIRECT } from "../collab/useCollabDocument.js";
 import { activeThreadKey, pendingCommentKey, threadRanges } from "../editor/plugins.js";
 
@@ -15,7 +18,7 @@ interface Props {
   threads: Thread[];
   canComment: boolean;
   canResolveSuggestions: boolean;
-  nameOf: (userId: string) => string;
+  personOf: (userId: string) => Person;
   pending: PendingComment | null;
   onPendingDone: () => void;
   onThreadsChanged: () => void;
@@ -138,7 +141,7 @@ function NewComment(props: Props & { "data-key": string }) {
     e.preventDefault();
     if (!props.pending || !body.trim()) return;
     if (!currentRange()) {
-      alert("The text you were commenting on has been deleted.");
+      notify("The text you were commenting on has been deleted.", "error");
       props.onPendingDone();
       return;
     }
@@ -146,11 +149,11 @@ function NewComment(props: Props & { "data-key": string }) {
     try {
       const id = newUuid();
       await api(`/api/documents/${props.documentId}/threads`, { method: "POST", json: { id, body } });
-      if (!addMark(id)) alert("The text you were commenting on was deleted while you wrote; the comment has no place in the text.");
+      if (!addMark(id)) notify("The text you were commenting on was deleted while you wrote; the comment has no place in the text.", "error");
       props.onPendingDone();
       props.onThreadsChanged();
     } catch (error) {
-      alert((error as Error).message);
+      notify((error as Error).message, "error");
     } finally {
       setBusy(false);
     }
@@ -190,7 +193,7 @@ function ThreadCard(props: Props & { thread: Thread; anchored: boolean; "data-ke
       setReply("");
       props.onThreadsChanged();
     } catch (error) {
-      alert((error as Error).message);
+      notify((error as Error).message, "error");
     } finally {
       setBusy(false);
     }
@@ -203,7 +206,7 @@ function ThreadCard(props: Props & { thread: Thread; anchored: boolean; "data-ke
       setActive(null);
       props.onThreadsChanged();
     } catch (error) {
-      alert((error as Error).message);
+      notify((error as Error).message, "error");
     } finally {
       setBusy(false);
     }
@@ -219,9 +222,7 @@ function ThreadCard(props: Props & { thread: Thread; anchored: boolean; "data-ke
     >
       {thread.comments.map((c) => (
         <div key={c.id} className="comment">
-          <div className="meta">
-            <strong>{props.nameOf(c.user_id)}</strong> <time dateTime={c.created_at}>{shortTime(c.created_at)}</time>
-          </div>
+          <Byline person={props.personOf(c.user_id)} time={c.created_at} />
           <p>{c.body}</p>
         </div>
       ))}
@@ -232,11 +233,13 @@ function ThreadCard(props: Props & { thread: Thread; anchored: boolean; "data-ke
           <form onSubmit={send}>
             <input placeholder="Reply…" value={reply} onChange={(e) => setReply(e.target.value)} />
             <div className="actions">
-              <button type="button" onClick={resolve} disabled={busy || !props.anchored} title="Remove the highlight and close the thread">
+              <button type="button" className="quiet" onClick={resolve} disabled={busy || !props.anchored} title="Remove the highlight and close the thread">
+                <Check size={15} strokeWidth={2.4} aria-hidden="true" />
                 Resolve
               </button>
               {reply.trim() && (
                 <button type="submit" className="primary" disabled={busy}>
+                  <CornerDownLeft size={15} strokeWidth={2.4} aria-hidden="true" />
                   Reply
                 </button>
               )}
@@ -257,28 +260,23 @@ function SuggestionCard(props: Props & { item: Extract<Item, { kind: "suggestion
     for (const step of resolved.steps) tr.step(step);
     view.dispatch(tr);
   });
+  const person = props.personOf(item.authorId);
   return (
-    <section className="card suggestion" data-key={props["data-key"]} aria-label="Suggestion">
-      <div className="meta">
-        <strong>{props.nameOf(item.authorId)}</strong> suggested
-      </div>
-      {item.deleted && (
-        <p>
-          Delete <del>{clip(item.deleted)}</del>
-        </p>
-      )}
-      {item.inserted && (
-        <p>
-          {item.deleted ? "Insert " : "Add "}
-          <ins>{clip(item.inserted)}</ins>
-        </p>
-      )}
+    <section className={`card suggestion${person.agent ? " by-agent" : ""}`} data-key={props["data-key"]} aria-label="Suggestion">
+      <Byline person={person} verb="suggested" />
+      <p className="change">
+        {item.deleted && <del>{clip(item.deleted)}</del>}
+        {item.deleted && item.inserted && <ArrowRight className="change-arrow" size={14} strokeWidth={2.4} aria-label="replaced by" />}
+        {item.inserted && <ins>{clip(item.inserted)}</ins>}
+      </p>
       {props.canResolveSuggestions && (
         <div className="actions">
-          <button type="button" onClick={() => run("reject")}>
+          <button type="button" className="quiet" onClick={() => run("reject")}>
+            <X size={15} strokeWidth={2.4} aria-hidden="true" />
             Reject
           </button>
           <button type="button" className="primary" onClick={() => run("accept")}>
+            <Check size={15} strokeWidth={2.4} aria-hidden="true" />
             Accept
           </button>
         </div>
@@ -287,12 +285,33 @@ function SuggestionCard(props: Props & { item: Extract<Item, { kind: "suggestion
   );
 }
 
+/** Who did something, with their avatar; agents are labelled. */
+function Byline({ person, verb, time }: { person: Person; verb?: string; time?: string }) {
+  return (
+    <div className="byline">
+      <Avatar id={person.id} name={person.name} realName={person.realName} agent={person.agent} small />
+      <strong>{person.name}</strong>
+      {person.agent && <span className="ai-tag">AI</span>}
+      {verb && <span className="meta">{verb}</span>}
+      {time && (
+        <time className="meta" dateTime={time} title={new Date(time).toLocaleString()}>
+          {shortTime(time)}
+        </time>
+      )}
+    </div>
+  );
+}
+
 function clip(text: string) {
   return text.length > 120 ? `${text.slice(0, 117)}…` : text;
 }
 
-export function shortTime(iso: string) {
+/** "now", "5 min ago", "14:32" today, otherwise the date. */
+export function shortTime(iso: string, now = new Date()) {
   const d = new Date(iso);
-  const today = new Date().toDateString() === d.toDateString();
-  return today ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString();
+  const minutes = Math.floor((now.getTime() - d.getTime()) / 60_000);
+  if (minutes >= 0 && minutes < 1) return "now";
+  if (minutes >= 0 && minutes < 60) return `${minutes} min ago`;
+  if (now.toDateString() === d.toDateString()) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleDateString([], { day: "numeric", month: "short", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
 }

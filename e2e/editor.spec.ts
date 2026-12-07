@@ -144,7 +144,7 @@ test("two people edit, suggest, comment and see each other", async ({ browser })
 
   await bob.goto(`/d/${id}`);
   await expect(bob.locator(".editor p")).toHaveText("We ship in March.");
-  await expect(bob.locator(".avatar")).toHaveCount(1);
+  await expect(bob.locator(".presence .avatar")).toHaveCount(1);
 
   // Both type at once, each at the end of the paragraph.
   for (const page of [alice, bob]) {
@@ -259,4 +259,35 @@ test("undo works in Suggesting mode, and role changes reach an open document at 
   const bobId = info.members.find((m: { email: string }) => m.email === "bob@example.com").id;
   await alice.request.delete(`/api/documents/${id}/members/${bobId}`);
   await expect(bob.getByText("you no longer have access to this document")).toBeVisible();
+});
+
+test("coming back from History keeps the editor, with the cursor in commented text", async ({ browser }) => {
+  const page = await loginAs(browser, "alice@example.com");
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await newDocument(page);
+  await page.locator(".doc-title").click();
+  await page.keyboard.type("History and back");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Commented words.");
+  await page.locator(".editor p").click();
+  await page.keyboard.press("Home");
+  for (let i = 0; i < "Commented".length; i++) await page.keyboard.press("Shift+ArrowRight");
+  await page.getByRole("button", { name: /Comment/ }).click();
+  await page.locator(".card.new textarea").fill("Stay with me");
+  await page.locator(".card.new").getByRole("button", { name: "Comment" }).click();
+  await expect(page.locator(".card.thread")).toHaveCount(1);
+
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await expect(page.locator(".history-side")).toBeVisible();
+  await expect(page.locator(".toolbar")).toHaveCount(0);
+  await page.getByRole("button", { name: "History", exact: true }).click();
+
+  await expect(page.locator(".editor p")).toHaveText("Commented words.");
+  await expect(page.locator(".card.thread")).toContainText("Stay with me");
+  await page.locator(".editor p").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Still typing.");
+  await expect(page.locator(".editor p")).toHaveText("Commented words. Still typing.");
+  expect(errors).toEqual([]);
 });

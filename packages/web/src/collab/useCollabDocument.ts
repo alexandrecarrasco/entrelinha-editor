@@ -7,6 +7,7 @@ import { ReplaceStep, Step } from "prosemirror-transform";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Role } from "../api.js";
+import { notify } from "../notify.js";
 import { EDITOR_EXTENSIONS, kit } from "../extensions.js";
 import { editorInputRules, editorKeymap } from "../editor/commands.js";
 import { activeThreadPlugin, pendingCommentPlugin, presenceKey, presencePlugin, selectionSyncPlugin } from "../editor/plugins.js";
@@ -39,8 +40,6 @@ export interface CollabDocument {
   /** Bumped whenever the server says comment threads changed. */
   threadsRevision: number;
   error: string | null;
-  /** A short message about an edit that could not be made (shown, then cleared). */
-  notice: string | null;
   suggesting: boolean;
   setSuggesting: (on: boolean) => void;
 }
@@ -53,7 +52,6 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
   const [presence, setPresence] = useState<RemotePresence[]>([]);
   const [threadsRevision, setThreadsRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [suggesting, setSuggestingState] = useState(false);
 
   const stateRef = useRef<EditorState | null>(null);
@@ -66,7 +64,6 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
   const refusedRef = useRef<string | null>(null);
   const presenceRef = useRef(new Map<string, RemotePresence>());
   const presenceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const commit = useCallback((next: EditorState) => {
     stateRef.current = next;
@@ -245,11 +242,7 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentId]);
 
-  function showNotice(message: string) {
-    setNotice(message);
-    clearTimeout(noticeTimer.current);
-    noticeTimer.current = setTimeout(() => setNotice(null), 4000);
-  }
+  const showNotice = (message: string) => notify(message);
 
   const schedulePresence = useCallback(() => {
     if (presenceTimer.current) return;
@@ -285,7 +278,7 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
     setSuggestingState(on);
   }, []);
 
-  return { state, dispatch, role, status, presence, threadsRevision, error, notice, suggesting, setSuggesting };
+  return { state, dispatch, role, status, presence, threadsRevision, error, suggesting, setSuggesting };
 }
 
 /** Rewrites a direct edit as a suggestion; null if it cannot be one. */

@@ -145,6 +145,23 @@ export const leaveTitle: Command = (state, dispatch) => {
   return true;
 };
 
+/** Enter after ``` (or ```language) alone in a paragraph turns it into a code block. */
+export const codeFenceEnter: Command = (state, dispatch) => {
+  const { $head, empty } = state.selection;
+  const block = $head.parent;
+  if (!empty || block.type.name !== "paragraph" || $head.parentOffset !== block.content.size) return false;
+  const match = /^```([\w-]{0,40})$/.exec(block.textContent);
+  if (!match || block.childCount !== 1) return false;
+  const type = nodeType(state.schema, "code_block");
+  const start = $head.before();
+  if (!$head.node(-1).canReplaceWith($head.index(-1), $head.indexAfter(-1), type)) return false;
+  if (dispatch) {
+    const tr = state.tr.replaceWith(start, $head.after(), type.create({ language: match[1] ?? "" }));
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, start + 1)).scrollIntoView());
+  }
+  return true;
+};
+
 export { undo, redo, lift };
 
 export function editorKeymap(schema: Schema, extra: Record<string, Command> = {}): Plugin[] {
@@ -160,7 +177,7 @@ export function editorKeymap(schema: Schema, extra: Record<string, Command> = {}
       "Mod-e": toggleCode,
       "Shift-Enter": insertHardBreak,
       "Mod-Enter": insertHardBreak,
-      Enter: chainCommands(leaveTitle, splitListItem(listItem)),
+      Enter: chainCommands(leaveTitle, codeFenceEnter, splitListItem(listItem)),
       Tab: sinkListItem(listItem),
       "Shift-Tab": liftListItem(listItem),
       "Mod-Alt-0": setParagraph,

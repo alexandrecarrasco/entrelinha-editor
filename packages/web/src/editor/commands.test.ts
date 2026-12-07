@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 const { schema } = kit;
 const createEmptyDoc = (title: string) => kit.createEmptyDoc(title);
 
-import { insertHorizontalRule, leaveTitle, markActive, setHeading, setLink, wrapCallout } from "./commands.js";
+import { codeFenceEnter, insertHorizontalRule, leaveTitle, markActive, setHeading, setLink, wrapCallout } from "./commands.js";
 
 function stateAt(doc = createEmptyDoc("Title"), pos?: number) {
   const state = EditorState.create({ doc });
@@ -72,5 +72,30 @@ describe("setLink", () => {
 
   it("refuses unsafe link targets", () => {
     expect(() => run(selectHere(), setLink("javascript:alert(1)"))).toThrow();
+  });
+});
+
+describe("codeFenceEnter", () => {
+  const withParagraph = (text: string) => {
+    const doc = schema.node("doc", null, [
+      schema.node("title", null, [schema.text("T")]),
+      schema.node("paragraph", null, text ? [schema.text(text)] : []),
+    ]);
+    return stateAt(doc, 4 + text.length);
+  };
+
+  it("turns a paragraph that is only a fence into a code block, keeping the language", () => {
+    const { ok, state } = run(withParagraph("```ts"), codeFenceEnter);
+    expect(ok).toBe(true);
+    const block = state.doc.child(1);
+    expect(block.type.name).toBe("code_block");
+    expect(block.attrs.language).toBe("ts");
+    expect(block.content.size).toBe(0);
+    expect(state.selection.$head.parent).toBe(block);
+  });
+
+  it("leaves other paragraphs to the normal Enter", () => {
+    expect(run(withParagraph("see ```"), codeFenceEnter).ok).toBe(false);
+    expect(run(withParagraph("plain"), codeFenceEnter).ok).toBe(false);
   });
 });

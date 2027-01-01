@@ -1,5 +1,5 @@
 import { ProseMirror, ProseMirrorDoc, useEditorEffect, useEditorEventCallback, useEditorState } from "@handlewithcare/react-prosemirror";
-import { canEdit, findSuggestionRanges, resolveSuggestions } from "@entrelinha/schema";
+import { canEdit, documentFileName, findSuggestionRanges, resolveSuggestions } from "@entrelinha/schema";
 import { getVersion } from "prosemirror-collab";
 import { DOMSerializer } from "prosemirror-model";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -338,7 +338,7 @@ function ExportMenu({ documentId }: { documentId: string }) {
   }
   function run(format: "md" | "html" | "json") {
     if (!state) return;
-    const base = (state.doc.firstChild?.textContent || "document").replace(/[^\w\- ]+/g, "").trim() || "document";
+    const base = documentFileName(state.doc);
     if (format === "md") location.href = `/api/documents/${documentId}/export.md`;
     if (format === "json") download(`${base}.json`, "application/json", JSON.stringify(state.doc.toJSON(), null, 2));
     if (format === "html") {

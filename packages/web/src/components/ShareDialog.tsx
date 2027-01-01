@@ -35,13 +35,16 @@ export function ShareDialog({ documentId, members, pending, meId, onChanged, onC
     void loadAgents();
   }, []);
 
-  async function run(fn: () => Promise<unknown>) {
+  /** Runs a change and shows why it failed, if it did; returns whether it worked. */
+  async function run(fn: () => Promise<unknown>): Promise<boolean> {
     setError(null);
     try {
       await fn();
       onChanged();
+      return true;
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
+      return false;
     }
   }
 
@@ -87,8 +90,9 @@ export function ShareDialog({ documentId, members, pending, meId, onChanged, onC
       setError("Pick someone from the list, or type their email address.");
       return;
     }
-    // Someone who has not logged in yet cannot own a document.
-    await setMember({ ...who, role: picked?.user_id || role !== "owner" ? role : "editor" });
+    // The server refuses what cannot be (an owner who has never logged in) and says why:
+    // what was typed stays, to pick another role.
+    if (!(await setMember({ ...who, role }))) return;
     setEmail("");
     setPicked(null);
   }

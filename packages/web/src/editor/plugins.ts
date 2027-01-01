@@ -1,3 +1,4 @@
+import { storableText } from "@entrelinha/schema";
 import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState } from "prosemirror-state";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import type { RemotePresence } from "../collab/connection.js";
@@ -127,6 +128,11 @@ export function threadAtSelection(state: EditorState): string | null {
   const all = [...marks, ...($from.nodeAfter?.marks ?? [])];
   const mark = all.find((m) => m.type.name === "comment");
   return mark ? (mark.attrs.thread_id as string) : null;
+}
+
+/** Leaves out of pasted text the characters the server cannot store: it would refuse the whole change. */
+export function pasteCleanupPlugin() {
+  return new Plugin({ props: { transformPastedText: storableText, transformPastedHTML: storableText } });
 }
 
 /**

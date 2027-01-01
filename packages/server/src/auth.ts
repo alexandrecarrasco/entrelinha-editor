@@ -129,7 +129,11 @@ export class OidcLogin {
     private readonly onFirstLogin?: (userId: string) => Promise<unknown>,
   ) {}
 
-  /** The provider accounts are created under; people are found by email only within it. */
+  /**
+   * The provider accounts are created under; people are found by email only within it.
+   * Without a final "/", which the provider's own name for itself (and so the accounts) may
+   * have: compare the two without it.
+   */
   get issuer(): string | undefined {
     return this.config.oidc?.issuer;
   }
@@ -157,8 +161,16 @@ export class OidcLogin {
           fetch(url.startsWith(settings.issuer) ? internal + url.slice(settings.issuer.length) : url, init as RequestInit);
         options[oidc.customFetch] = rewrite;
       }
-      this.configuration = oidc
-        .discovery(new URL(settings.issuer), settings.clientId, settings.clientSecret, undefined, options)
+      const discover = (issuer: string) =>
+        oidc.discovery(new URL(issuer), settings.clientId, settings.clientSecret, undefined, options);
+      // Some providers end their issuer in "/", which the settings leave out. On a bare
+      // host the two are the same address; with a path, try the other one as well.
+      this.configuration = discover(settings.issuer)
+        .catch((error: unknown) =>
+          new URL(settings.issuer).pathname === "/"
+            ? Promise.reject(error)
+            : discover(`${settings.issuer}/`).catch(() => Promise.reject(error)),
+        )
         .then((configuration) => {
           if (settings.internalUrl) configuration[oidc.customFetch] = options[oidc.customFetch]!;
           return configuration;
@@ -287,7 +299,7 @@ export async function claimPendingShares(
   const { rows } = await pool.query<{ document_id: string }>(
     `WITH claimed AS (
        DELETE FROM pending_members
-        WHERE oidc_issuer = $2 AND (email = lower($3) OR directory_id = $4)
+        WHERE rtrim(oidc_issuer, '/') = rtrim($2, '/') AND (email = lower($3) OR directory_id = $4)
         RETURNING document_id, role
      )
      INSERT INTO document_members (document_id, user_id, role)

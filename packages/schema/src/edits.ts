@@ -123,15 +123,22 @@ export function findText(doc: PMNode, needle: string): { from: number; to: numbe
 /** A letter, digit or underscore in any script: "ç" and "é" are part of their word. */
 const isWordChar = (c: string | undefined) => c !== undefined && /[\p{L}\p{M}\p{N}_]/u.test(c);
 
+/** The two halves of a character that takes two places in a string, such as an emoji. */
+const isHighSurrogate = (c: string) => c >= "\ud800" && c <= "\udbff";
+const isLowSurrogate = (c: string) => c >= "\udc00" && c <= "\udfff";
+
 /** Lengths of the start and end two strings share, without overlapping. */
 export function commonEnds(a: string, b: string) {
   const max = Math.min(a.length, b.length);
   let prefix = 0;
   while (prefix < max && a[prefix] === b[prefix]) prefix++;
+  // Never cut a character in two: similar emoji share the first half of their encoding.
+  if (prefix > 0 && isHighSurrogate(a[prefix - 1]!)) prefix--;
   // Keep whole words together: back up to the start of the word the change is in.
   while (prefix > 0 && isWordChar(a[prefix - 1]) && (isWordChar(a[prefix]) || isWordChar(b[prefix]))) prefix--;
   let suffix = 0;
   while (suffix < max - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
+  if (suffix > 0 && isLowSurrogate(a[a.length - suffix]!)) suffix--;
   while (
     suffix > 0 &&
     isWordChar(a[a.length - suffix]) &&

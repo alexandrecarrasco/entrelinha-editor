@@ -205,6 +205,45 @@ test("two people edit, suggest, comment and see each other", async ({ browser })
   await alice.screenshot({ path: `${SHOTS}/4-history.png` });
 });
 
+test("the cursor keeps up with the arrow keys while someone else moves theirs", async ({ browser }) => {
+  const alice = await loginAs(browser, "alice@example.com");
+  const bob = await loginAs(browser, "bob@example.com");
+  const id = await newDocument(alice);
+  await alice.locator(".ProseMirror p").click();
+  await alice.keyboard.type("A line that is long enough to walk along.");
+  await expect(alice.locator(".status")).toHaveText("Saved");
+  const users = (await (await alice.request.get("/api/people?q=bob@example.com")).json()) as { people: Array<{ user_id: string }> };
+  await alice.request.put(`/api/documents/${id}/members`, { data: { user_id: users.people[0]!.user_id, role: "editor" } });
+  await bob.goto(`/d/${id}`);
+  await expect(bob.locator(".editor p")).toContainText("A line");
+
+  // Just after the editor gains focus, ProseMirror sets the selection once more: let it.
+  await bob.locator(".editor p").click();
+  await bob.waitForTimeout(100);
+  const head = () => bob.evaluate(() => (window as unknown as { __entrelinha: { selection(): { head: number } } }).__entrelinha.selection().head);
+  let walking = true;
+  const others = (async () => {
+    while (walking) {
+      for (const key of ["ArrowLeft", "ArrowRight"]) {
+        await alice.keyboard.press(key);
+        await alice.waitForTimeout(85);
+      }
+    }
+  })();
+  try {
+    for (let round = 0; round < 8; round++) {
+      await bob.locator(".editor p").click();
+      await bob.keyboard.press("Home");
+      for (let i = 0; i < 30; i++) await bob.keyboard.press("ArrowRight");
+      // An untitled document: the paragraph's text starts at 3.
+      await expect.poll(head).toBe(33);
+    }
+  } finally {
+    walking = false;
+    await others;
+  }
+});
+
 test("a viewer cannot type and a commenter can only comment", async ({ browser }) => {
   const alice = await loginAs(browser, "alice@example.com");
   const bob = await loginAs(browser, "bob@example.com");

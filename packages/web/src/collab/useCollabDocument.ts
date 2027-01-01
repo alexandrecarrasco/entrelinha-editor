@@ -3,6 +3,7 @@ import { checkStepsAllowed, isSuggestionMark, newUuid, suggestSteps } from "@ent
 import { collab, getVersion, receiveTransaction, sendableSteps } from "prosemirror-collab";
 import { history, isHistoryTransaction } from "prosemirror-history";
 import { EditorState, Selection, TextSelection, type Transaction } from "prosemirror-state";
+import type { EditorView } from "prosemirror-view";
 import { ReplaceAroundStep, ReplaceStep, Step } from "prosemirror-transform";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -11,7 +12,7 @@ import { notify } from "../notify.js";
 import { EDITOR_EXTENSIONS, kit } from "../extensions.js";
 import { editorInputRules, editorKeymap } from "../editor/commands.js";
 import { slashMenuPlugin } from "../editor/slashMenu.js";
-import { activeThreadPlugin, pasteCleanupPlugin, pendingCommentPlugin, presenceKey, presencePlugin, selectionSyncPlugin } from "../editor/plugins.js";
+import { activeThreadPlugin, pasteCleanupPlugin, pendingCommentPlugin, presenceKey, presencePlugin, selectionSyncPlugin, syncSelectionFromDOM } from "../editor/plugins.js";
 import { CollabConnection, type ConnectionStatus, type RemotePresence, type StepsMessage } from "./connection.js";
 
 /**
@@ -66,6 +67,7 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
   const [suggesting, setSuggestingState] = useState(false);
 
   const stateRef = useRef<EditorState | null>(null);
+  const viewRef = useRef<EditorView | null>(null);
   const connRef = useRef<CollabConnection | null>(null);
   const inFlight = useRef(false);
   const answerTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -86,6 +88,15 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
     // arrives in between (a click then immediate typing) is applied to the old selection.
     if (renderingNow) setState(next);
     else flushSync(() => setState(next));
+  }, []);
+
+  /**
+   * Before showing what came from others: a caret the person has just moved may not have
+   * reached the state yet, and rendering would put it back where it was.
+   */
+  const keepCaret = useCallback(() => {
+    const view = viewRef.current;
+    if (view && view.state === stateRef.current && view.hasFocus()) syncSelectionFromDOM(view);
   }, []);
 
   // Read-only handle for browser tests and debugging.
@@ -122,12 +133,14 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
   const pushPresenceToEditor = useCallback(() => {
     const list = [...presenceRef.current.values()];
     setPresence(list);
+    keepCaret();
     const current = stateRef.current;
     if (current) commit(current.apply(current.tr.setMeta(presenceKey, list)));
-  }, [commit]);
+  }, [commit, keepCaret]);
 
   const applySteps = useCallback(
     (msg: StepsMessage) => {
+      if (ready.current) keepCaret();
       const current = stateRef.current;
       if (!current || !ready.current) {
         early.current.push(msg);
@@ -154,7 +167,7 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
       }
       trySend();
     },
-    [clientId, commit, trySend, settle],
+    [clientId, commit, keepCaret, trySend, settle],
   );
 
   const flushEarly = useCallback(() => {
@@ -186,7 +199,7 @@ export function useCollabDocument(documentId: string, userId: string): CollabDoc
             plugins: [
               reactKeys(),
               slashMenuPlugin(),
-              selectionSyncPlugin(),
+              selectionSyncPlugin((view) => (viewRef.current = view)),
               pasteCleanupPlugin(),
               collab({ version, clientID: clientId }),
               history(),

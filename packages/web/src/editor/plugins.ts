@@ -140,18 +140,24 @@ export function pasteCleanupPlugin() {
  * than the click itself. A key pressed in between would act on the old selection, so before
  * handling a key or an input, take the selection from the DOM if it moved.
  */
-export function selectionSyncPlugin() {
+export function selectionSyncPlugin(onView?: (view: EditorView | null) => void) {
   return new Plugin({
+    view: (view) => {
+      onView?.(view);
+      return { destroy: () => onView?.(null) };
+    },
     props: {
       handleDOMEvents: {
         keydown: syncSelectionFromDOM,
+        // The caret has moved by now: a render before the browser reports it would undo the move.
+        keyup: syncSelectionFromDOM,
         beforeinput: syncSelectionFromDOM,
       },
     },
   });
 }
 
-function syncSelectionFromDOM(view: EditorView): boolean {
+export function syncSelectionFromDOM(view: EditorView): boolean {
   const { state } = view;
   // Only plain text selections: node and table-cell selections are not what the DOM shows.
   if (!(state.selection instanceof TextSelection) || view.composing) return false;

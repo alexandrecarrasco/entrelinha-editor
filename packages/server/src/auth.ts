@@ -255,11 +255,15 @@ export class OidcLogin {
     });
   }
 
-  async logout(req: http.IncomingMessage, res: http.ServerResponse) {
+  /** Ends the session; returns whose it was, if there was one. */
+  async logout(req: http.IncomingMessage, res: http.ServerResponse): Promise<string | undefined> {
     const session = parseCookies(req.headers.cookie).get(SESSION_COOKIE);
-    if (session) await this.pool.query("DELETE FROM sessions WHERE id = $1", [hashToken(session)]);
+    const ended = session
+      ? await this.pool.query<{ user_id: string }>("DELETE FROM sessions WHERE id = $1 RETURNING user_id", [hashToken(session)])
+      : undefined;
     res.writeHead(204, { "set-cookie": cookie(SESSION_COOKIE, "", { maxAge: 0, secure: this.secure }) });
     res.end();
+    return ended?.rows[0]?.user_id;
   }
 
   private get redirectUri() {

@@ -114,7 +114,8 @@ export function createRouter(deps: RouteDeps) {
   });
 
   route("POST", "/api/auth/logout", async ({ req, res }) => {
-    await login.logout(req, res);
+    const userId = await login.logout(req, res);
+    if (userId) await hub.accessChanged(userId);
   });
 
   route("GET", "/api/me", async ({ res, user }) => {
@@ -656,11 +657,18 @@ export function createRouter(deps: RouteDeps) {
     });
   });
 
+  /** An earlier token of this person's agent has ended: so do the connections made with it. */
+  async function personalAgentChanged(person: User) {
+    const { rows } = await pool.query<{ id: string }>("SELECT id FROM users WHERE personal_of = $1", [person.id]);
+    if (rows[0]) await hub.accessChanged(rows[0].id);
+  }
+
   /** Makes the person's agent (or renews it) and shows its token, once. Any earlier token stops working. */
   route("POST", "/api/personal-agent/token", async ({ res, user }) => {
     const me = await user();
     if (me.kind !== "person") throw forbidden("only people have a personal agent");
     const token = await issuePersonalAgentToken(pool, me, deps.sessionDays ?? 30);
+    await personalAgentChanged(me);
     sendJson(res, 201, { token });
   });
 
@@ -668,6 +676,7 @@ export function createRouter(deps: RouteDeps) {
   route("DELETE", "/api/personal-agent", async ({ res, user }) => {
     const me = await user();
     await pool.query("UPDATE users SET revoked_at = now() WHERE personal_of = $1 AND revoked_at IS NULL", [me.id]);
+    await personalAgentChanged(me);
     res.writeHead(204).end();
   });
 
@@ -924,6 +933,8 @@ export function createRouter(deps: RouteDeps) {
     const me = await user();
     const documentId = params[0]!;
     const role = await requireRole(documentId, me, canEdit);
+    // Restoring rewrites the text directly, which no agent may do, whatever its role.
+    if (me.kind !== "person") throw forbidden("agents cannot restore versions");
     const target = field.int(await readJson(req), "version");
     const { version: current } = await authority.current(documentId);
     if (target > current) throw badRequest("that version does not exist");

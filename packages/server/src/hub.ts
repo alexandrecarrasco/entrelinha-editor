@@ -26,6 +26,8 @@ import { isUuid } from "./http.js";
 interface Peer {
   socket: WebSocket;
   user: User;
+  /** Whether the login or token this connection was opened with still works. */
+  stillValid: () => Promise<boolean>;
   clientId: string | undefined;
   documentId: string | undefined;
   role: Role | undefined;
@@ -38,8 +40,16 @@ export interface Hub {
   threadsChanged(documentId: string): Promise<void>;
   /** Tells every instance that a document's members changed: connections are checked again. */
   membersChanged(documentId: string): Promise<void>;
+  /**
+   * Tells every instance that a login or token of this user ended: connections opened with
+   * it are closed. Those opened with another that still works stay.
+   */
+  accessChanged(userId: string): Promise<void>;
   close(): Promise<void>;
 }
+
+/** How often open connections are checked for a login or token that has expired. */
+const ACCESS_CHECK_MS = 60_000;
 
 const COLORS = ["#d1242f", "#0969da", "#1a7f37", "#8250df", "#bf8700", "#bc4c00", "#1b7c83", "#cf222e"];
 
@@ -55,6 +65,8 @@ export interface HubOptions {
    * (and the login cookie, whatever page asks); a request from any other origin is refused.
    */
   publicUrl?: string;
+  /** How often to look for connections whose login or token expired; for tests. */
+  accessCheckMs?: number;
 }
 
 export function createHub(
@@ -65,6 +77,7 @@ export function createHub(
 ): { hub: Hub; authority: Authority } {
   const allowedOrigin = options.publicUrl ? new URL(options.publicUrl).origin : undefined;
   const rooms = new Map<string, Set<Peer>>();
+  const peers = new Set<Peer>();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 5 * 1024 * 1024 });
 
   const authority = new Authority(pool, kit, {
@@ -116,7 +129,8 @@ export function createHub(
   async function onJoin(peer: Peer, msg: Record<string, unknown>) {
     const documentId = msg.document_id;
     if (!isUuid(documentId) || peer.documentId) return send(peer, { type: "error", message: "bad join", fatal: true });
-    const role = await roleOf(documentId, peer.user);
+    const [role, valid] = await Promise.all([roleOf(documentId, peer.user), peer.stillValid()]);
+    if (!valid) return endAccess(peer);
     if (!role) return send(peer, { type: "error", message: "no access to this document", fatal: true });
     // Editors recognise their own steps by client id, so nobody may send steps under
     // another person's: an id starts with its user's id, and is fixed for the connection.
@@ -125,6 +139,8 @@ export function createHub(
     if (given !== undefined && (typeof given !== "string" || given.length > 128 || !given.startsWith(own))) {
       return send(peer, { type: "error", message: "bad join: client_id must start with your user id", fatal: true });
     }
+    // Closed while we were looking: it must not enter the room, which it would never leave.
+    if (peer.socket.readyState !== WebSocket.OPEN) return;
     peer.documentId = documentId;
     peer.role = role;
     peer.clientId = given ?? own + crypto.randomUUID();
@@ -162,7 +178,8 @@ export function createHub(
       return send(peer, { type: "error", message: "agents make suggestions through the API" });
     }
     // Roles can change while a document is open: check every time.
-    const role = await roleOf(documentId, peer.user);
+    const [role, valid] = await Promise.all([roleOf(documentId, peer.user), peer.stillValid()]);
+    if (!valid) return endAccess(peer);
     if (!role || !canComment(role)) {
       peer.role = role;
       if (role) send(peer, { type: "role", role });
@@ -201,7 +218,28 @@ export function createHub(
     }
   }
 
+  /** The login or token behind a connection has ended, and the connection with it. */
+  function endAccess(peer: Peer) {
+    send(peer, { type: "error", message: "your access has ended; log in again", fatal: true });
+    peer.socket.close();
+    onClose(peer);
+  }
+
+  /** Closes the connections (all, or one user's) whose login or token no longer works. */
+  async function recheckAccess(userId?: string) {
+    for (const peer of [...peers]) {
+      if (userId !== undefined && peer.user.id !== userId) continue;
+      if (!(await peer.stillValid())) endAccess(peer);
+    }
+  }
+  const checkAccess = (userId?: string) =>
+    void recheckAccess(userId).catch((error: unknown) => console.error("access recheck failed:", error));
+  // Nothing announces that a login or token has run out, so look now and then.
+  const accessTimer = setInterval(() => checkAccess(), options.accessCheckMs ?? ACCESS_CHECK_MS);
+  accessTimer.unref();
+
   function onClose(peer: Peer) {
+    peers.delete(peer);
     const documentId = peer.documentId;
     if (!documentId) return;
     peer.documentId = undefined; // closing twice (recheck, then the socket event) is harmless
@@ -214,8 +252,9 @@ export function createHub(
     }
   }
 
-  wss.on("connection", (socket: WebSocket, user: User) => {
-    const peer: Peer = { socket, user, clientId: undefined, documentId: undefined, role: undefined, presence: undefined };
+  wss.on("connection", (socket: WebSocket, user: User, stillValid: () => Promise<boolean>) => {
+    const peer: Peer = { socket, user, stillValid, clientId: undefined, documentId: undefined, role: undefined, presence: undefined };
+    peers.add(peer);
     let queue = Promise.resolve();
     socket.on("message", (data: RawData) => {
       let msg: Record<string, unknown>;
@@ -248,8 +287,10 @@ export function createHub(
     for (const documentId of rooms.keys()) onEvent({ kind: "steps", documentId });
     for (const documentId of rooms.keys()) onEvent({ kind: "threads", documentId });
     for (const documentId of rooms.keys()) onEvent({ kind: "members", documentId });
+    checkAccess();
   });
   function onEvent(event: HubEvent) {
+    if (event.kind === "access") return checkAccess(event.userId);
     // A failure here (the database was away) must not take the server down: the document
     // catches up at the next notification, or when the next step is refused as out of date.
     if (event.kind === "steps") {
@@ -274,7 +315,8 @@ export function createHub(
             socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
             return;
           }
-          wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, user));
+          const stillValid = async () => (await authenticate(pool, req))?.id === user.id;
+          wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, user, stillValid));
         })
         .catch(() => socket.end("HTTP/1.1 500 Internal Server Error\r\n\r\n"));
     },
@@ -284,7 +326,11 @@ export function createHub(
     async membersChanged(documentId) {
       await pool.query("SELECT pg_notify('entrelinha_events', $1)", [JSON.stringify({ kind: "members", documentId })]);
     },
+    async accessChanged(userId) {
+      await pool.query("SELECT pg_notify('entrelinha_events', $1)", [JSON.stringify({ kind: "access", userId })]);
+    },
     async close() {
+      clearInterval(accessTimer);
       for (const client of wss.clients) client.terminate();
       wss.close();
       await listener.close();
@@ -293,10 +339,7 @@ export function createHub(
   return { hub, authority };
 }
 
-interface HubEvent {
-  kind: "steps" | "threads" | "members";
-  documentId: string;
-}
+type HubEvent = { kind: "steps" | "threads" | "members"; documentId: string } | { kind: "access"; userId: string };
 
 /**
  * A dedicated connection that LISTENs for entrelinha_events and reconnects when dropped.
@@ -316,7 +359,7 @@ function listen(databaseUrl: string, onEvent: (event: HubEvent) => void, onRecon
     c.on("notification", (n) => {
       try {
         const event = JSON.parse(n.payload ?? "") as HubEvent;
-        if (isUuid(event.documentId)) onEvent(event);
+        if (isUuid(event.kind === "access" ? event.userId : event.documentId)) onEvent(event);
       } catch {
         // Ignore malformed notifications.
       }

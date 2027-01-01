@@ -48,6 +48,7 @@ describe.skipIf(!databaseUrl)("HTTP API", () => {
     const hub = {
       threadsChanged: async () => {},
       membersChanged: async (documentId: string) => void membersChanged.push(documentId),
+      accessChanged: async () => {},
     } as unknown as Hub;
     // The router needs the address, and the address needs the server: bind the router late.
     let api: ReturnType<typeof createRouter> | undefined;
@@ -97,6 +98,20 @@ describe.skipIf(!databaseUrl)("HTTP API", () => {
     // Reading is not a change, and tools send no Origin at all.
     expect((await call(alice, "GET", "/api/documents", { headers: { origin: "https://elsewhere.example" } })).status).toBe(200);
     expect((await call(alice, "POST", `/api/documents/${documentId}/versions`, { json: { name: "w" } })).status).toBe(201);
+  });
+
+  it("keeps an agent from restoring a version, even one with the editor role", async () => {
+    const documentId = await createDocument(db.pool, alice);
+    const agent = (await (await call(alice, "POST", "/api/agents", { json: { name: "Editor" } })).json()) as { id: string; token: string };
+    expect((await call(alice, "PUT", `/api/documents/${documentId}/members`, { json: { user_id: agent.id, role: "editor" } })).status).toBe(200);
+    await authority.submitServer(documentId, { id: alice, role: "owner" }, (doc) => new Transform(doc).insert(1, kit.schema.text("New ")).steps);
+    const title = async () => (await authority.current(documentId)).doc.firstChild!.textContent;
+
+    expect((await call(agent, "POST", `/api/documents/${documentId}/restore`, { json: { version: 0 } })).status).toBe(403);
+    expect(await title()).toBe("New Test");
+    expect((await call(alice, "POST", `/api/documents/${documentId}/restore`, { json: { version: 0 } })).status).toBe(200);
+    expect(await title()).toBe("Test");
+    await call(alice, "DELETE", `/api/agents/${agent.id}`);
   });
 
   it("revokes an agent: its token stops working and it leaves its documents", async () => {

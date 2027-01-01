@@ -41,6 +41,9 @@ export function createApp({ db, staticDir, api, upgrade }: AppOptions): http.Ser
   });
 
   server.on("upgrade", (req, socket, head) => {
+    // Node leaves an upgraded socket with no error handler. A connection cut before the
+    // WebSocket takes over (or while it is being refused) would otherwise end the process.
+    socket.on("error", () => socket.destroy());
     let pathname: string;
     try {
       pathname = new URL(req.url ?? "/", "http://localhost").pathname;

@@ -1,5 +1,5 @@
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -85,5 +85,25 @@ describe("malformed addresses", () => {
     });
     expect(reply).toMatch(/^HTTP\/1.1 400/);
     expect((await fetch(`${base}/api/health`)).status).toBe(200);
+  });
+});
+
+describe("WebSocket requests", () => {
+  it("survive a connection cut while they are being looked at", async () => {
+    let taken: import("node:stream").Duplex | undefined;
+    const server = createApp({ db: up as never, staticDir: undefined, upgrade: (_req, socket) => void (taken = socket) });
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    close = () => server.close();
+    const client = net.connect((server.address() as AddressInfo).port, "127.0.0.1");
+    client.on("error", () => {});
+    client.write("GET /api/ws HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+    await expect.poll(() => taken).toBeDefined();
+
+    // With nobody listening for the error, this would be an uncaught exception.
+    const error = new Promise<NodeJS.ErrnoException>((resolve) => taken!.prependOnceListener("error", resolve));
+    expect(taken!.listenerCount("error")).toBeGreaterThan(1);
+    client.resetAndDestroy();
+    expect((await error).code).toBe("ECONNRESET");
+    await expect.poll(() => taken!.destroyed).toBe(true);
   });
 });

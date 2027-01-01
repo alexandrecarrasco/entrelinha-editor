@@ -5,6 +5,7 @@ export { coreNodes, coreMarks, BLOCK_GROUP, assetUrl, isSafeHref, CALLOUT_KINDS,
 export * from "./suggestions.js";
 export * from "./permissions.js";
 export { suggestEdits, findText, commonEnds, type TextEdit, type EditsResult } from "./edits.js";
+export { storableText, isStorable, hasStorableText, documentFileName } from "./text.js";
 export { newUuid } from "./uuid.js";
 export { writeOnOneLine } from "./markdown.js";
 export type { EditorExtension, ToolbarIcon, ToolbarItem } from "./editor-extension.js";

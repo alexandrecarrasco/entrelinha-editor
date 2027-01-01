@@ -135,6 +135,54 @@ describe.skipIf(!databaseUrl)("HTTP API", () => {
     expect(await (await call(alice, "GET", `/api/users?ids=${created.id}`)).json()).toMatchObject([{ display_name: "Reviewer" }]);
   });
 
+  it("keeps an owner when two owners remove or demote each other at once", async () => {
+    for (const method of ["DELETE", "PUT"]) {
+      for (let i = 0; i < 5; i++) {
+        const documentId = await createDocument(db.pool, alice);
+        const members = `/api/documents/${documentId}/members`;
+        await call(alice, "PUT", members, { json: { user_id: bob, role: "owner" } });
+        const against = (me: string, other: string) =>
+          method === "DELETE" ? call(me, "DELETE", `${members}/${other}`) : call(me, "PUT", members, { json: { user_id: other, role: "viewer" } });
+        await Promise.all([against(alice, bob), against(bob, alice)]);
+        const { rows } = await db.pool.query("SELECT 1 FROM document_members WHERE document_id = $1 AND role = 'owner'", [documentId]);
+        expect(rows).toHaveLength(1);
+      }
+    }
+  });
+
+  it("refuses text the database cannot store, and takes an emoji swapped for a similar one", async () => {
+    const documentId = await createDocument(db.pool, alice, "So 😀 good");
+    const suggest = (find: string, replace: string) =>
+      call(alice, "POST", `/api/documents/${documentId}/suggestions`, { json: { edits: [{ find, replace }] } });
+    for (const bad of ["a\0b", "\ud83d"]) expect((await suggest("good", bad)).status).toBe(400);
+    // Half an emoji deleted: the step itself holds no text, but what it leaves does.
+    const cut = await authority.submitServer(documentId, { id: alice, role: "owner" }, (doc) => new Transform(doc).delete(4, 5).steps);
+    expect(cut).toMatchObject({ ok: false, reason: "invalid" });
+    expect((await suggest("So 😀 good", "So 😁 good")).status).toBe(201);
+    expect(listSuggestions((await authority.current(documentId)).doc)).toMatchObject([{ deleted: "😀", inserted: "😁" }]);
+  });
+
+  it("names an exported file after the title, accents included", async () => {
+    const documentId = await createDocument(db.pool, alice, "Descrição da ação");
+    const res = await call(alice, "GET", `/api/documents/${documentId}/export.md`);
+    expect(res.headers.get("content-disposition")).toBe(
+      `attachment; filename="Descricao da acao.md"; filename*=UTF-8''${encodeURIComponent("Descrição da ação")}.md`,
+    );
+  });
+
+  it("finds people whose provider ends its address in a slash", async () => {
+    const documentId = await createDocument(db.pool, alice);
+    const members = `/api/documents/${documentId}/members`;
+    expect((await call(alice, "PUT", members, { json: { email: "nuno@example.com", role: "editor" } })).status).toBe(202);
+    const { rows } = await db.pool.query<{ id: string }>(
+      "INSERT INTO users (oidc_issuer, oidc_subject, email, display_name) VALUES ('test/', 'nuno', 'nuno@example.com', 'Nuno Slash') RETURNING id",
+    );
+    const nuno = rows[0]!.id;
+    expect(await claimPendingShares(db.pool, nuno, "test/", "nuno@example.com", null)).toEqual([documentId]);
+    expect(await (await call(alice, "PUT", members, { json: { email: "nuno@example.com", role: "viewer" } })).json()).toEqual({ user_id: nuno, role: "viewer" });
+    expect(await (await call(alice, "GET", "/api/people?q=nuno")).json()).toMatchObject({ people: [{ user_id: nuno }] });
+  });
+
   it("lets an owner step down once someone else owns the document", async () => {
     const documentId = await createDocument(db.pool, alice);
     const setRole = (as: string, user_id: string, role: string) =>

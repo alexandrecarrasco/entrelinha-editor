@@ -1,6 +1,7 @@
 import {
   canComment,
   canEdit,
+  documentFileName,
   findText,
   isRole,
   suggestContent,
@@ -26,7 +27,7 @@ import {
   type User,
 } from "./auth.js";
 import type { Authority, SubmitResult } from "./authority.js";
-import { transaction, type Pool } from "./db.js";
+import { transaction, type Client, type Pool } from "./db.js";
 import type { Directory } from "./directory.js";
 import type { Hub } from "./hub.js";
 import { createMcp, stringArg, type McpTool } from "./mcp.js";
@@ -146,7 +147,7 @@ export function createRouter(deps: RouteDeps) {
     const issuer = login.issuer ?? null;
     const { rows: accounts } = await pool.query<Account>(
       `SELECT id, display_name, email FROM users
-        WHERE kind = 'person' AND oidc_issuer = $1 AND id <> $3
+        WHERE kind = 'person' AND rtrim(oidc_issuer, '/') = $1 AND id <> $3
           AND (display_name ILIKE $2 OR email ILIKE $2)
         ORDER BY display_name LIMIT 8`,
       [issuer, `%${q.replace(/[\\%_]/g, "\\$&")}%`, me.id],
@@ -161,7 +162,7 @@ export function createRouter(deps: RouteDeps) {
         // Someone in the directory who has logged in is listed once, as their account.
         const emails = found.flatMap((p) => (p.email ? [p.email.toLowerCase()] : []));
         const { rows: known } = await pool.query<Account>(
-          "SELECT id, display_name, email FROM users WHERE kind = 'person' AND oidc_issuer = $1 AND lower(email) = ANY($2::text[])",
+          "SELECT id, display_name, email FROM users WHERE kind = 'person' AND rtrim(oidc_issuer, '/') = $1 AND lower(email) = ANY($2::text[])",
           [issuer, emails],
         );
         const byEmail = new Map(known.map((a) => [a.email!.toLowerCase(), a]));
@@ -290,14 +291,32 @@ export function createRouter(deps: RouteDeps) {
     const documentId = params[0]!;
     await requireRole(documentId, await user(), anyRole);
     const { doc } = await authority.current(documentId);
+    const name = documentFileName(doc);
+    // Headers are ASCII: the name without accents for old clients, then the real one.
+    const plain = name.normalize("NFD").replace(/[^\w\- ]+/g, "").trim() || "document";
     res.writeHead(200, {
       "content-type": "text/markdown; charset=utf-8",
-      "content-disposition": `attachment; filename="${fileName(doc)}.md"`,
+      "content-disposition": `attachment; filename="${plain}.md"; filename*=UTF-8''${encodeURIComponent(name)}.md`,
     });
     res.end(toMarkdown(doc) + "\n");
   });
 
   // --- members -----------------------------------------------------------------------------
+
+  /**
+   * A document always keeps an owner. The lock makes owners who change each other's roles,
+   * or step down, at the same moment go one after the other, and whoever comes second must
+   * still be an owner. Returns the owners' ids.
+   */
+  async function lockOwners(client: Client, documentId: string, me: User): Promise<string[]> {
+    const { rows } = await client.query<{ user_id: string }>(
+      "SELECT user_id FROM document_members WHERE document_id = $1 AND role = 'owner' ORDER BY user_id FOR UPDATE",
+      [documentId],
+    );
+    const owners = rows.map((r) => r.user_id);
+    if (!owners.includes(me.id)) throw forbidden("you no longer own this document");
+    return owners;
+  }
 
   route("PUT", "/api/documents/:id/members", async ({ req, res, params, user }) => {
     const me = await user();
@@ -331,7 +350,7 @@ export function createRouter(deps: RouteDeps) {
       // Only accounts of the current provider, whose emails it verified. Accounts left over from
       // another provider (or from an old provider address) are not found by email.
       const { rows } = await pool.query<{ id: string }>(
-        "SELECT id FROM users WHERE lower(email) = lower($1) AND kind = 'person' AND oidc_issuer = $2 LIMIT 2",
+        "SELECT id FROM users WHERE lower(email) = lower($1) AND kind = 'person' AND rtrim(oidc_issuer, '/') = $2 LIMIT 2",
         [email, login.issuer ?? null],
       );
       if (rows[1]) throw new HttpError(409, "ambiguous_email", "more than one account has that email");
@@ -363,14 +382,9 @@ export function createRouter(deps: RouteDeps) {
     if (added.kind === "agent" && role === "owner") throw badRequest("an agent cannot own a document");
 
     await transaction(pool, async (client) => {
-      if (target === me.id && role !== "owner") {
-        // A document always keeps an owner. The lock makes two owners stepping down at the
-        // same moment go one after the other.
-        const { rows: owners } = await client.query<{ user_id: string }>(
-          "SELECT user_id FROM document_members WHERE document_id = $1 AND role = 'owner' FOR UPDATE",
-          [documentId],
-        );
-        if (!owners.some((o) => o.user_id !== me.id)) throw badRequest("make someone else an owner before stepping down");
+      const owners = await lockOwners(client, documentId, me);
+      if (target === me.id && role !== "owner" && owners.length === 1) {
+        throw badRequest("make someone else an owner before stepping down");
       }
       await client.query(
         `INSERT INTO document_members (document_id, user_id, role) VALUES ($1, $2, $3)
@@ -397,7 +411,10 @@ export function createRouter(deps: RouteDeps) {
     await requireRole(documentId, me, (r) => r === "owner");
     if (!isUuid(userId)) throw notFound();
     if (userId === me.id) throw badRequest("an owner cannot remove themselves");
-    await pool.query("DELETE FROM document_members WHERE document_id = $1 AND user_id = $2", [documentId, userId]);
+    await transaction(pool, async (client) => {
+      await lockOwners(client, documentId, me);
+      await client.query("DELETE FROM document_members WHERE document_id = $1 AND user_id = $2", [documentId, userId]);
+    });
     await hub.membersChanged(documentId);
     res.writeHead(204).end();
   });
@@ -1031,8 +1048,4 @@ export function createRouter(deps: RouteDeps) {
     if (pathMatched) throw new HttpError(405, "method_not_allowed");
     return false;
   };
-}
-
-function fileName(doc: PMNode) {
-  return (doc.firstChild?.textContent || "document").replace(/[^\w\- ]+/g, "").trim().slice(0, 80) || "document";
 }

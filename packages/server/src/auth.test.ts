@@ -1,5 +1,8 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
-import { emailFromClaims, loginErrorCode, safeReturnTo } from "./auth.js";
+import { emailFromClaims, loginErrorCode, OidcLogin, safeReturnTo } from "./auth.js";
+import { readConfig } from "./config.js";
 
 describe("loginErrorCode", () => {
   it("passes on the provider's code and nothing else", () => {
@@ -57,5 +60,29 @@ describe("emailFromClaims", () => {
     expect(emailFromClaims({ iss: "https://login.microsoftonline.com/common/v2.0", email: "a@example.com" })).toBeNull();
     expect(emailFromClaims({ iss: `https://evil.example/${entra}`, email: "a@example.com" })).toBeNull();
     expect(emailFromClaims({ iss: entra.replace("https://login.", "https://xlogin."), email: "a@example.com" })).toBeNull();
+  });
+});
+
+describe("finding the provider", () => {
+  it("works whether or not its address ends in a slash", async () => {
+    for (const ending of ["", "/"]) {
+      let issuer = "";
+      const provider = http.createServer((_req, res) => {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ issuer, authorization_endpoint: `${issuer}auth`, token_endpoint: `${issuer}token`, response_types_supported: ["code"] }));
+      });
+      await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+      const address = `http://127.0.0.1:${(provider.address() as AddressInfo).port}/application/app`;
+      issuer = address + ending;
+      const config = readConfig({ DATABASE_URL: "unused", OIDC_ISSUER: `${address}/`, OIDC_CLIENT_ID: "id", OIDC_CLIENT_SECRET: "secret" });
+      let location = "";
+      const res = { writeHead: (_status: number, headers: { location: string }) => void (location = headers.location), end: () => {} };
+      try {
+        await new OidcLogin(undefined as never, config).start(res as never, "/");
+      } finally {
+        provider.close();
+      }
+      expect(location).toContain(`${issuer}auth?`);
+    }
   });
 });

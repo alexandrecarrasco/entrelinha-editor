@@ -475,6 +475,13 @@ test("sharing suggests people by name, and holds a share for someone who has not
   // An address nobody has logged in with waits as an invitation, and can be taken back.
   const stranger = `newcomer${Date.now()}@example.com`;
   await box.fill(stranger);
+  // Not as an owner, though: it says so, and what was typed stays.
+  const role = alice.getByLabel("Role", { exact: true });
+  await role.selectOption("owner");
+  await alice.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(alice.getByText("someone who has not logged in yet cannot own a document")).toBeVisible();
+  await expect(box).toHaveValue(stranger);
+  await role.selectOption("editor");
   await alice.getByRole("button", { name: "Add", exact: true }).click();
   const invited = alice.getByRole("list", { name: "Invited" }).getByRole("listitem");
   await expect(invited).toContainText(stranger);

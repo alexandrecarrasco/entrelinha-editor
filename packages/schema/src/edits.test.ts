@@ -21,6 +21,13 @@ describe("commonEnds", () => {
     expect(narrowed("teh end", "the end")).toEqual(["teh", "the"]);
   });
 
+  it("never cuts an emoji in two", () => {
+    // These pairs share the first half, or the second, of their encoding.
+    expect(narrowed("so 😀 good", "so 😁 good")).toEqual(["😀", "😁"]);
+    expect(narrowed("😀", "\u{1fa00}")).toEqual(["😀", "\u{1fa00}"]);
+    expect(narrowed("😁😀", "😀")).toEqual(["😁", ""]);
+  });
+
   it("keeps whole words when they share letters", () => {
     expect(narrowed("colour", "color")).toEqual(["colour", "color"]);
     expect(narrowed("running fast", "runs fast")).toEqual(["running", "runs"]);

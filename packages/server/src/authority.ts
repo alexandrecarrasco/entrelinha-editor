@@ -3,6 +3,8 @@ import {
   checkStepsAllowed,
   documentTitle,
   foreignSuggestionIds,
+  hasStorableText,
+  isStorable,
   NOT_YOUR_SUGGESTION,
   suggestionRuns,
   type Kit,
@@ -229,6 +231,11 @@ export class Authority {
       userId: actor.id,
     }));
     const newVersion = loaded.version + steps.length;
+    // Refuse what the database would fail on, or the editor would send it again for ever.
+    // A document that already holds such text may still be edited, so it can be repaired.
+    if (!isStorable(records.map((r) => r.step)) || (!hasStorableText(doc) && hasStorableText(loaded.doc))) {
+      return { ok: false, reason: "invalid", message: "the text has a character that cannot be stored" };
+    }
 
     try {
       await transaction(this.pool, async (client) => {

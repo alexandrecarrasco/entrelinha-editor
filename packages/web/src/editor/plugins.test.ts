@@ -1,7 +1,7 @@
 import { EditorState } from "prosemirror-state";
 import { describe, expect, it } from "vitest";
 import { kit } from "../extensions.js";
-import { pendingCommentKey, pendingCommentPlugin } from "./plugins.js";
+import { pasteCleanupPlugin, pendingCommentKey, pendingCommentPlugin } from "./plugins.js";
 
 const { schema } = kit;
 
@@ -28,5 +28,13 @@ describe("pendingCommentPlugin", () => {
     state = state.apply(state.tr.setMeta(pendingCommentKey, { from: 10, to: 15 }));
     state = state.apply(state.tr.delete(9, 15));
     expect(pendingCommentKey.getState(state)).toBeNull();
+  });
+});
+
+describe("pasteCleanupPlugin", () => {
+  it("drops what the server cannot store and keeps the rest", () => {
+    const { transformPastedText, transformPastedHTML } = pasteCleanupPlugin().props;
+    expect(transformPastedText!.call({} as never, "a\0b 😀", false, null as never)).toBe("ab 😀");
+    expect(transformPastedHTML!.call({} as never, "<p>a\ud83d</p>", null as never)).toBe("<p>a</p>");
   });
 });
